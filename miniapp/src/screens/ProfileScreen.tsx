@@ -25,7 +25,7 @@ export function ProfileScreen() {
     {
       icon: 'bag',
       title: 'Мои покупки',
-      subtitle: 'Заказы, коды входа и отзывы',
+      subtitle: 'Заказы и отзывы',
       onClick: () => setTab('purchases'),
     },
     {
@@ -37,7 +37,7 @@ export function ProfileScreen() {
     {
       icon: 'help',
       title: 'Помощь',
-      subtitle: 'Правила покупки, выдачи и контакты',
+      subtitle: 'Правила покупки и контакты',
       onClick: () => push({ name: 'help' }),
     },
   ];
@@ -88,7 +88,7 @@ export function ProfileScreen() {
           </span>
           <span className="admin-entry__text">
             <strong>Админ-панель</strong>
-            <small>Товары, заказы, выдачи, отзывы и статистика</small>
+            <small>Товары, заказы, отзывы и статистика</small>
           </span>
           <Icon name="chevron-right" size={20} />
         </button>

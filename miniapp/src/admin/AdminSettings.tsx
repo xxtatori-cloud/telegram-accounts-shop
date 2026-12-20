@@ -241,7 +241,7 @@ export function AdminSettings() {
           <h2 className="form-section-title">Контакты продавца</h2>
           {!form.sellerContact.trim() ? (
             <InfoNote tone="warning" icon="alert">
-              Основной контакт не указан. Без него кнопка «Перейти к администратору» не сможет открыть чат с продавцом, и покупка будет
+              Основной контакт не указан. Без него кнопка «Купить» покажет ошибку и не сможет открыть чат с продавцом — покупка будет
               недоступна.
             </InfoNote>
           ) : null}
@@ -259,7 +259,7 @@ export function AdminSettings() {
               autoCapitalize="off"
               autoCorrect="off"
             />
-            <p className="field-hint">Открывается по кнопке «Перейти к администратору» с готовым текстом о заказе.</p>
+            <p className="field-hint">Этот контакт открывается по кнопке «Купить» с готовым текстом о товаре.</p>
             <FieldError message={errors.sellerContact} />
           </div>
           <div className="form-field" data-field="sellerContactSecondary">

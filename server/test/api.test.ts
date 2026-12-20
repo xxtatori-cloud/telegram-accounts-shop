@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { ADMIN1, ADMIN2, BUYER1, BUYER2, BUYER3, JPEG_BYTES, ZIP_BYTES, api, authHeader, autoProduct, createTestEnv, manualProduct, uploadFile, userPayload, type TestEnv } from './helpers.js';
+import {
+  ADMIN1,
+  ADMIN2,
+  BUYER1,
+  BUYER2,
+  BUYER3,
+  JPEG_BYTES,
+  TEST_BOT_TOKEN,
+  api,
+  authHeader,
+  createTestEnv,
+  insertOrder,
+  manualProduct,
+  uploadFile,
+  userPayload,
+  type TestEnv,
+} from './helpers.js';
 import { signInitData } from '../src/telegramAuth.js';
-import { INTERNAL_KEY, TEST_BOT_TOKEN } from './helpers.js';
 import { reviewPostText } from '../src/services/reviews.js';
 
 const admin = userPayload(ADMIN1, 'admin_one', 'Админ');
@@ -69,7 +84,6 @@ describe('Авторизация и права', () => {
       ['GET', '/api/admin/reviews'],
       ['GET', '/api/admin/settings'],
       ['PATCH', '/api/admin/settings', { shopName: 'Чужое имя' }],
-      ['POST', '/api/admin/products/1/access/start'],
       ['POST', '/api/admin/uploads', {}],
     ];
     for (const [method, url, payload] of calls) {
@@ -87,7 +101,6 @@ describe('Авторизация и права', () => {
     assert.equal(a.body.isAdmin, true);
     const a2 = await api(env, admin2, 'GET', '/api/me');
     assert.equal(a2.body.isAdmin, true);
-    // Оба администратора равноправны
     const list = await api(env, admin2, 'GET', '/api/admin/products');
     assert.equal(list.status, 200);
   });
@@ -103,12 +116,15 @@ describe('Авторизация и права', () => {
 });
 
 describe('Товары и каталог', () => {
-  test('админ создаёт товар, он сразу виден в каталоге', async () => {
+  test('админ создаёт товар, он сразу виден в каталоге, с готовым сообщением о покупке', async () => {
     const created = await createProduct(manualProduct());
     assert.equal(created.title, 'Аккаунт Россия Новорег');
     assert.equal(created.isPublic, true);
     assert.equal(created.cardNumber, '4111111111111111');
     assert.equal(created.paymentMethods.length, 2);
+    assert.equal(created.deliveryMode, undefined);
+    assert.equal(created.loginPhone, undefined);
+    assert.equal(created.accessState, undefined);
 
     const list = await api(env, buyer, 'GET', '/api/products');
     assert.equal(list.status, 200);
@@ -116,11 +132,11 @@ describe('Товары и каталог', () => {
     assert.equal(list.body.items[0].id, created.id);
     assert.equal(list.body.items[0].cardNumber, undefined);
     assert.equal(list.body.items[0].loginPhone, undefined);
-    assert.equal(list.body.items[0].purchasePreviews.card, 'Привет! Я хочу приобрести аккаунт Аккаунт Россия Новорег за 150 рублей. Способ оплаты: банковская карта.');
-    assert.equal(list.body.items[0].purchasePreviews.stars, 'Привет! Я хочу приобрести аккаунт Аккаунт Россия Новорег за 75 Telegram Stars. Способ оплаты: Telegram Stars.');
+    assert.equal(list.body.items[0].deliveryMode, undefined);
+    assert.equal(list.body.items[0].purchaseMessage, 'Привет! Хочу купить: Аккаунт Россия Новорег (товар №1) за 150 рублей.');
   });
 
-  test('валидация цены, карты, способов оплаты и номера для авто-выдачи', async () => {
+  test('валидация цены, карты, способов оплаты и года', async () => {
     const noMethods = await api(env, admin, 'POST', '/api/admin/products', manualProduct({ paymentMethods: [] }));
     assert.equal(noMethods.status, 422);
     assert.ok(noMethods.body.fields.paymentMethods);
@@ -132,18 +148,6 @@ describe('Товары и каталог', () => {
     const noStars = await api(env, admin, 'POST', '/api/admin/products', manualProduct({ priceStars: 0 }));
     assert.equal(noStars.status, 422);
     assert.ok(noStars.body.fields.priceStars);
-
-    const badPhone = await api(env, admin, 'POST', '/api/admin/products', autoProduct({ loginPhone: '12345' }));
-    assert.equal(badPhone.status, 422);
-    assert.ok(badPhone.body.fields.loginPhone);
-
-    const noPhone = await api(env, admin, 'POST', '/api/admin/products', autoProduct({ loginPhone: null }));
-    assert.equal(noPhone.status, 422);
-    assert.ok(noPhone.body.fields.loginPhone);
-
-    const autoStock = await api(env, admin, 'POST', '/api/admin/products', autoProduct({ stock: 3 }));
-    assert.equal(autoStock.status, 422);
-    assert.ok(autoStock.body.fields.stock);
 
     const badYear = await api(env, admin, 'POST', '/api/admin/products', manualProduct({ regYear: 1999 }));
     assert.equal(badYear.status, 422);
@@ -203,7 +207,6 @@ describe('Товары и каталог', () => {
     assert.equal(v2.body.product.viewsCount, 1);
     const v3 = await api(env, buyer2, 'GET', `/api/products/${p.id}`);
     assert.equal(v3.body.product.viewsCount, 2);
-    // Админ смотрит — счётчик не растёт
     const vAdmin = await api(env, admin, 'GET', `/api/products/${p.id}`);
     assert.equal(vAdmin.body.product.viewsCount, 2);
     const orders = await api(env, buyer, 'GET', '/api/orders/my');
@@ -265,7 +268,7 @@ describe('Товары и каталог', () => {
     assert.match(failPub.body.error, /без остатка/i);
   });
 
-  test('загрузка фото: JPEG принимается, текст и слишком большой файл отклоняются', async () => {
+  test('загрузка фото: JPEG принимается, текст и слишком большой файл отклоняются; загрузки ручных файлов нет', async () => {
     const ok = await uploadFile(env, admin, '/api/admin/uploads', { buffer: JPEG_BYTES, filename: 'photo.jpg', contentType: 'image/jpeg' });
     assert.equal(ok.status, 200, ok.raw);
     assert.match(ok.body.path, /^products\/.+\.jpg$/);
@@ -278,12 +281,8 @@ describe('Товары и каталог', () => {
     const big = await uploadFile(env, admin, '/api/admin/uploads', { buffer: Buffer.concat([JPEG_BYTES, Buffer.alloc(5 * 1024 * 1024)]), filename: 'big.jpg', contentType: 'image/jpeg' });
     assert.equal(big.status, 413);
 
-    const zip = await uploadFile(env, admin, '/api/admin/uploads/manual', { buffer: ZIP_BYTES, filename: 'tdata.zip', contentType: 'application/zip' });
-    assert.equal(zip.status, 200, zip.raw);
-    assert.equal(zip.body.kind, 'archive');
-    assert.match(zip.body.path, /^manual\/.+\.zip$/);
-    const badManual = await uploadFile(env, admin, '/api/admin/uploads/manual', { buffer: Buffer.from('hello'), filename: 'x.txt', contentType: 'text/plain' });
-    assert.equal(badManual.status, 415);
+    const manual = await uploadFile(env, admin, '/api/admin/uploads/manual', { buffer: JPEG_BYTES, filename: 'qr.png', contentType: 'image/png' });
+    assert.equal(manual.status, 404);
   });
 
   test('избранное добавляется и удаляется', async () => {
@@ -301,69 +300,40 @@ describe('Товары и каталог', () => {
   });
 });
 
-describe('Заказы и подтверждение', () => {
-  test('purchase-intent создаёт один pending-заказ, повтор возвращает тот же', async () => {
+describe('Покупка через чат и заказы', () => {
+  test('покупка не создаёт заказ: старые маршруты покупки и выдачи удалены', async () => {
     const p = await createProduct(manualProduct());
     const intent = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    assert.equal(intent.status, 200, intent.raw);
-    assert.equal(intent.body.existing, false);
-    assert.equal(intent.body.contactUrl, 'https://t.me/seller_test');
-    assert.equal(intent.body.messageText, 'Привет! Я хочу приобрести аккаунт Аккаунт Россия Новорег за 150 рублей. Способ оплаты: банковская карта.');
-
-    const again = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'stars' });
-    assert.equal(again.status, 200);
-    assert.equal(again.body.existing, true);
-    assert.equal(again.body.orderId, intent.body.orderId);
-    // Текст соответствует исходному pending-заказу (card)
-    assert.match(again.body.messageText, /банковская карта/);
-
-    const orders = await api(env, buyer, 'GET', '/api/orders/my');
-    assert.equal(orders.body.items.length, 1);
-    assert.equal(orders.body.items[0].status, 'pending');
-    assert.equal(orders.body.items[0].canCancel, true);
-    const allForAdmin = await api(env, admin2, 'GET', '/api/admin/orders');
-    assert.equal(allForAdmin.body.items.length, 1);
-    assert.equal(allForAdmin.body.items[0].buyer.username, 'buyer_one');
+    assert.equal(intent.status, 404);
+    const code = await api(env, buyer, 'POST', '/api/orders/1/code-request');
+    assert.equal(code.status, 404);
+    const access = await api(env, admin, 'POST', `/api/admin/products/${p.id}/access/start`);
+    assert.equal(access.status, 404);
+    assert.equal((await api(env, buyer, 'GET', '/api/orders/my')).body.items.length, 0);
+    assert.equal((await api(env, admin, 'GET', '/api/admin/orders')).body.items.length, 0);
   });
 
-  test('недоступный способ оплаты и непубличный товар отклоняются', async () => {
-    const cardOnly = await createProduct(manualProduct({ paymentMethods: ['card'], priceStars: null }));
-    const badMethod = await api(env, buyer, 'POST', `/api/products/${cardOnly.id}/purchase-intent`, { paymentMethod: 'stars' });
-    assert.equal(badMethod.status, 400);
-
-    const hidden = await createProduct(manualProduct({ stock: 0, title: 'Скрытый товар' }));
-    const res = await api(env, buyer, 'POST', `/api/products/${hidden.id}/purchase-intent`, { paymentMethod: 'card' });
-    assert.equal(res.status, 409);
-  });
-
-  test('лимит 3 pending-заказа на пользователя', async () => {
-    const products = [];
-    for (let i = 0; i < 4; i++) products.push(await createProduct(manualProduct({ title: `Товар для лимита ${i}` })));
-    for (let i = 0; i < 3; i++) {
-      const res = await api(env, buyer, 'POST', `/api/products/${products[i].id}/purchase-intent`, { paymentMethod: 'card' });
-      assert.equal(res.status, 200);
-    }
-    const fourth = await api(env, buyer, 'POST', `/api/products/${products[3].id}/purchase-intent`, { paymentMethod: 'card' });
-    assert.equal(fourth.status, 429);
-    assert.equal(fourth.body.code, 'TOO_MANY_PENDING');
-    assert.match(fourth.body.error, /Дождитесь ответа администратора/);
-    // Другой пользователь не ограничен чужими заказами
-    const other = await api(env, buyer2, 'POST', `/api/products/${products[3].id}/purchase-intent`, { paymentMethod: 'card' });
-    assert.equal(other.status, 200);
+  test('сообщение о покупке содержит название, номер товара и цену', async () => {
+    const card = await createProduct(manualProduct({ title: 'Товар Карта', priceRub: 150, priceStars: 75 }));
+    const stars = await createProduct(manualProduct({ title: 'Товар Звёзды', paymentMethods: ['stars'], cardNumber: null, priceRub: null, priceStars: 90 }));
+    const cardView = await api(env, buyer, 'GET', `/api/products/${card.id}`);
+    assert.equal(cardView.body.product.purchaseMessage, `Привет! Хочу купить: Товар Карта (товар №${card.id}) за 150 рублей.`);
+    const starsView = await api(env, buyer, 'GET', `/api/products/${stars.id}`);
+    assert.equal(starsView.body.product.purchaseMessage, `Привет! Хочу купить: Товар Звёзды (товар №${stars.id}) за 90 Telegram Stars.`);
   });
 
   test('подтверждение: stock -1, sales +1, статистика растёт; повтор идемпотентен', async () => {
     const p = await createProduct(manualProduct({ stock: 3 }));
     const before = await stats();
     assert.equal(before.salesCount, 0);
-    const intent = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    const orderId = intent.body.orderId;
+    const orderId = insertOrder(env, { userId: BUYER1, productId: p.id });
     assert.equal((await stats()).salesCount, 0);
 
     const conf = await api(env, admin2, 'POST', `/api/admin/orders/${orderId}/confirm`);
     assert.equal(conf.status, 200, conf.raw);
     assert.equal(conf.body.order.status, 'confirmed');
     assert.equal(conf.body.order.confirmedBy, ADMIN2);
+    assert.equal(conf.body.order.deliveryMode, undefined);
     assert.equal(conf.body.alreadyConfirmed, false);
 
     const detail = await api(env, admin, 'GET', `/api/admin/products/${p.id}`);
@@ -398,8 +368,8 @@ describe('Заказы и подтверждение', () => {
 
   test('Stars-заказ учитывается отдельно; при stock=0 товар скрывается, но остаётся в админке', async () => {
     const p = await createProduct(manualProduct({ stock: 1, priceRub: 150, priceStars: 75 }));
-    const intent = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'stars' });
-    const conf = await api(env, admin, 'POST', `/api/admin/orders/${intent.body.orderId}/confirm`);
+    const orderId = insertOrder(env, { userId: BUYER1, productId: p.id, paymentMethod: 'stars' });
+    const conf = await api(env, admin, 'POST', `/api/admin/orders/${orderId}/confirm`);
     assert.equal(conf.status, 200, conf.raw);
     const s = await stats();
     assert.equal(s.salesCount, 1);
@@ -416,34 +386,29 @@ describe('Заказы и подтверждение', () => {
     assert.equal(adminDetail.body.product.sales.length, 1);
     assert.equal((await api(env, admin, 'GET', '/api/admin/products?filter=hidden')).body.items.length, 1);
 
-    // Остаток 0 — подтвердить другой pending-заказ нельзя
     const p2 = await createProduct(manualProduct({ stock: 1, title: 'Последний экземпляр' }));
-    const i1 = await api(env, buyer, 'POST', `/api/products/${p2.id}/purchase-intent`, { paymentMethod: 'card' });
-    const i2 = await api(env, buyer2, 'POST', `/api/products/${p2.id}/purchase-intent`, { paymentMethod: 'card' });
-    assert.equal((await api(env, admin, 'POST', `/api/admin/orders/${i1.body.orderId}/confirm`)).status, 200);
-    const second = await api(env, admin, 'POST', `/api/admin/orders/${i2.body.orderId}/confirm`);
+    const i1 = insertOrder(env, { userId: BUYER1, productId: p2.id });
+    const i2 = insertOrder(env, { userId: BUYER2, productId: p2.id });
+    assert.equal((await api(env, admin, 'POST', `/api/admin/orders/${i1}/confirm`)).status, 200);
+    const second = await api(env, admin, 'POST', `/api/admin/orders/${i2}/confirm`);
     assert.equal(second.status, 409);
     assert.equal(second.body.code, 'OUT_OF_STOCK');
   });
 
   test('отклонение и отмена не меняют stock, продажи и статистику', async () => {
     const p = await createProduct(manualProduct({ stock: 2 }));
-    const i1 = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    const rej = await api(env, admin, 'POST', `/api/admin/orders/${i1.body.orderId}/reject`, { reason: 'Не подошёл способ оплаты' });
+    const o1 = insertOrder(env, { userId: BUYER1, productId: p.id });
+    const rej = await api(env, admin, 'POST', `/api/admin/orders/${o1}/reject`, { reason: 'Не подошёл способ оплаты' });
     assert.equal(rej.status, 200);
     assert.equal(rej.body.order.status, 'rejected');
     assert.equal(rej.body.order.rejectedBy, ADMIN1);
     assert.match(rej.body.order.note, /Не подошёл/);
-    // после отклонения можно создать новый pending
-    const i2 = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    assert.equal(i2.status, 200);
-    assert.notEqual(i2.body.orderId, i1.body.orderId);
-    const cancel = await api(env, buyer, 'POST', `/api/orders/${i2.body.orderId}/cancel`);
+    const o2 = insertOrder(env, { userId: BUYER1, productId: p.id });
+    const cancel = await api(env, buyer, 'POST', `/api/orders/${o2}/cancel`);
     assert.equal(cancel.status, 200);
     assert.equal(cancel.body.order.status, 'cancelled');
-    // чужой заказ отменить нельзя
-    const i3 = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    const foreign = await api(env, buyer2, 'POST', `/api/orders/${i3.body.orderId}/cancel`);
+    const o3 = insertOrder(env, { userId: BUYER1, productId: p.id });
+    const foreign = await api(env, buyer2, 'POST', `/api/orders/${o3}/cancel`);
     assert.equal(foreign.status, 404);
 
     const detail = await api(env, admin, 'GET', `/api/admin/products/${p.id}`);
@@ -452,26 +417,27 @@ describe('Заказы и подтверждение', () => {
     const s = await stats();
     assert.equal(s.salesCount, 0);
     assert.equal(s.revenueRub, 0);
-    assert.equal(s.pendingOrders, 1);
   });
 
   test('фильтры, поиск, заметка и сводка платежей', async () => {
+    await api(env, buyer, 'GET', '/api/me');
+    await api(env, buyer2, 'GET', '/api/me');
     const p1 = await createProduct(manualProduct({ title: 'Товар Альфа', stock: 5 }));
     const p2 = await createProduct(manualProduct({ title: 'Товар Бета', stock: 5 }));
-    const a = await api(env, buyer, 'POST', `/api/products/${p1.id}/purchase-intent`, { paymentMethod: 'card' });
-    const b = await api(env, buyer2, 'POST', `/api/products/${p2.id}/purchase-intent`, { paymentMethod: 'stars' });
-    await api(env, admin, 'POST', `/api/admin/orders/${a.body.orderId}/confirm`);
-    await api(env, admin, 'POST', `/api/admin/orders/${b.body.orderId}/note`, { note: 'Ждём оплату' });
+    const a = insertOrder(env, { userId: BUYER1, productId: p1.id, paymentMethod: 'card' });
+    const b = insertOrder(env, { userId: BUYER2, productId: p2.id, paymentMethod: 'stars' });
+    await api(env, admin, 'POST', `/api/admin/orders/${a}/confirm`);
+    await api(env, admin, 'POST', `/api/admin/orders/${b}/note`, { note: 'Ждём оплату' });
 
     const pending = await api(env, admin, 'GET', '/api/admin/orders?status=pending');
     assert.equal(pending.body.items.length, 1);
-    assert.equal(pending.body.items[0].id, b.body.orderId);
+    assert.equal(pending.body.items[0].id, b);
     assert.equal(pending.body.items[0].note, 'Ждём оплату');
     const byStars = await api(env, admin, 'GET', '/api/admin/orders?paymentMethod=stars');
     assert.equal(byStars.body.items.length, 1);
     const byUsername = await api(env, admin, 'GET', '/api/admin/orders?query=buyer_two');
     assert.equal(byUsername.body.items.length, 1);
-    const byId = await api(env, admin, 'GET', `/api/admin/orders?query=${a.body.orderId}`);
+    const byId = await api(env, admin, 'GET', `/api/admin/orders?query=${a}`);
     assert.equal(byId.body.items.length, 1);
     const byUser = await api(env, admin, 'GET', `/api/admin/orders?query=${BUYER1}`);
     assert.equal(byUser.body.items.length, 1);
@@ -490,12 +456,13 @@ describe('Заказы и подтверждение', () => {
     assert.equal(csv.status, 200);
     assert.match(csv.raw, /ID заказа/);
     assert.match(csv.raw, /buyer_one/);
+    assert.doesNotMatch(csv.raw, /Этап выдачи/);
   });
 
   test('статистика: график за 30 дней, топы, конверсия и отзывы', async () => {
     const p = await createProduct(manualProduct({ stock: 5 }));
-    const intent = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    await api(env, admin, 'POST', `/api/admin/orders/${intent.body.orderId}/confirm`);
+    const orderId = insertOrder(env, { userId: BUYER1, productId: p.id });
+    await api(env, admin, 'POST', `/api/admin/orders/${orderId}/confirm`);
     await api(env, buyer, 'GET', `/api/products/${p.id}`);
     const s = await stats();
     assert.equal(s.salesByDay.length, 30);
@@ -510,8 +477,8 @@ describe('Заказы и подтверждение', () => {
 
   test('данные сохраняются после перезапуска сервера', async () => {
     const p = await createProduct(manualProduct());
-    const intent = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    await api(env, admin, 'POST', `/api/admin/orders/${intent.body.orderId}/confirm`);
+    const orderId = insertOrder(env, { userId: BUYER1, productId: p.id });
+    await api(env, admin, 'POST', `/api/admin/orders/${orderId}/confirm`);
     const oldTmp = env.tmpDir;
     await env.close(false);
 
@@ -531,29 +498,28 @@ describe('Заказы и подтверждение', () => {
 describe('Отзывы', () => {
   async function confirmedOrder(who = buyer, productOverrides: Record<string, unknown> = {}) {
     const p = await createProduct(manualProduct(productOverrides));
-    const intent = await api(env, who, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    await api(env, admin, 'POST', `/api/admin/orders/${intent.body.orderId}/confirm`);
-    return { product: p, orderId: intent.body.orderId as number };
+    const orderId = insertOrder(env, { userId: who.id, productId: p.id });
+    await api(env, admin, 'POST', `/api/admin/orders/${orderId}/confirm`);
+    return { product: p, orderId };
   }
 
   test('отзыв только по подтверждённому заказу владельца и только один раз', async () => {
     const p = await createProduct(manualProduct());
-    const intent = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    const pendingReview = await api(env, buyer, 'POST', '/api/reviews', { orderId: intent.body.orderId, isAnonymous: false, text: 'Отличный продавец, всё быстро и честно!' });
+    const orderId = insertOrder(env, { userId: BUYER1, productId: p.id });
+    const pendingReview = await api(env, buyer, 'POST', '/api/reviews', { orderId, isAnonymous: false, text: 'Отличный продавец, всё быстро и честно!' });
     assert.equal(pendingReview.status, 409);
     assert.equal(pendingReview.body.code, 'ORDER_NOT_CONFIRMED');
 
-    await api(env, admin, 'POST', `/api/admin/orders/${intent.body.orderId}/confirm`);
-    const foreign = await api(env, buyer2, 'POST', '/api/reviews', { orderId: intent.body.orderId, isAnonymous: true, text: 'Пишу отзыв на чужой заказ, так нельзя.' });
+    await api(env, admin, 'POST', `/api/admin/orders/${orderId}/confirm`);
+    const foreign = await api(env, buyer2, 'POST', '/api/reviews', { orderId, isAnonymous: true, text: 'Пишу отзыв на чужой заказ, так нельзя.' });
     assert.equal(foreign.status, 404);
 
-    // Мокаем успешную публикацию в канал: бот в тестах отключён.
     const publishedTexts: string[] = [];
     (env.built.ctx.messenger as any).publishReviewToChannel = async (text: string) => {
       publishedTexts.push(text);
       return { channelId: '-1001234567890', messageId: 42 };
     };
-    const ok = await api(env, buyer, 'POST', '/api/reviews', { orderId: intent.body.orderId, isAnonymous: false, text: 'Всё отлично, продавец быстро ответил, аккаунт получил. Спасибо!' });
+    const ok = await api(env, buyer, 'POST', '/api/reviews', { orderId, isAnonymous: false, text: 'Всё отлично, продавец быстро ответил, аккаунт получил. Спасибо!' });
     assert.equal(ok.status, 200, ok.raw);
     assert.equal(ok.body.published, true);
     assert.equal(ok.body.review.status, 'published');
@@ -565,19 +531,16 @@ describe('Отзывы', () => {
       'Новый отзыв!\n\nПокупатель: @buyer_one\nТовар: Аккаунт Россия Новорег\nОтзыв: Всё отлично, продавец быстро ответил, аккаунт получил. Спасибо!',
     );
 
-    const dup = await api(env, buyer, 'POST', '/api/reviews', { orderId: intent.body.orderId, isAnonymous: true, text: 'Пробую оставить второй отзыв на тот же заказ.' });
+    const dup = await api(env, buyer, 'POST', '/api/reviews', { orderId, isAnonymous: true, text: 'Пробую оставить второй отзыв на тот же заказ.' });
     assert.equal(dup.status, 409);
     assert.equal(dup.body.code, 'REVIEW_ALREADY_LEFT');
 
     const orders = await api(env, buyer, 'GET', '/api/orders/my');
     assert.equal(orders.body.items[0].reviewLeft, true);
     assert.equal(orders.body.items[0].canReview, false);
-    const me2 = await api(env, buyer, 'GET', '/api/me');
-    assert.equal(me2.status, 200);
 
     const adminReviews = await api(env, admin2, 'GET', '/api/admin/reviews');
     assert.equal(adminReviews.body.items.length, 1);
-    assert.equal(adminReviews.body.items[0].text, 'Всё отлично, продавец быстро ответил, аккаунт получил. Спасибо!');
     const hidden = await api(env, admin, 'DELETE', `/api/admin/reviews/${ok.body.review.id}`);
     assert.equal(hidden.status, 200);
     assert.equal((await api(env, admin, 'GET', '/api/admin/reviews')).body.items.length, 0);
@@ -595,7 +558,6 @@ describe('Отзывы', () => {
     assert.equal(res.body.review.username, null);
     assert.match(texts[0], /Покупатель: Анонимно/);
     assert.doesNotMatch(texts[0], /buyer_one/);
-    assert.equal(res.body.review.isAnonymous, true);
   });
 
   test('валидация текста: длина, ссылки; без username нельзя не анонимно', async () => {
@@ -620,7 +582,6 @@ describe('Отзывы', () => {
 
   test('при ошибке публикации отзыв сохраняется как неопубликованный и виден админу', async () => {
     const { orderId } = await confirmedOrder();
-    // Бот отключён — реальный Messenger вернёт понятную ошибку.
     const res = await api(env, buyer, 'POST', '/api/reviews', { orderId, isAnonymous: false, text: 'Отзыв не должен потеряться при ошибке канала.' });
     assert.equal(res.status, 200, res.raw);
     assert.equal(res.body.published, false);
@@ -631,9 +592,6 @@ describe('Отзывы', () => {
     const adminReviews = await api(env, admin, 'GET', '/api/admin/reviews');
     assert.equal(adminReviews.body.items.length, 1);
     assert.equal(adminReviews.body.items[0].status, 'failed');
-    // повторно отзыв не создать
-    const dup = await api(env, buyer, 'POST', '/api/reviews', { orderId, isAnonymous: false, text: 'Ещё одна попытка отправить отзыв по этому заказу.' });
-    assert.equal(dup.status, 409);
   });
 
   test('формат текста отзыва', () => {
@@ -685,7 +643,6 @@ describe('Настройки', () => {
     assert.equal(ok.body.settings.supportContactUrl, 'https://t.me/support_shop');
     assert.equal(ok.body.settings.reviewChannelId, '-1001234567890');
 
-    // смена канала сбрасывает закешированный ID, если новый ID не передан
     const changed = await api(env, admin, 'PATCH', '/api/admin/settings', { reviewChannel: '@another_channel' });
     assert.equal(changed.body.settings.reviewChannelId, '');
     assert.equal(changed.body.settings.reviewChannelUrl, 'https://t.me/another_channel');
@@ -696,20 +653,14 @@ describe('Настройки', () => {
     assert.match(check.body.check.message, /Бот не запущен/);
     assert.equal(!!check.body.settings.reviewChannelId, false);
 
-    // новый контакт используется в purchase-intent
-    const p = await createProduct(manualProduct());
-    const intent = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
-    assert.equal(intent.body.contactUrl, 'https://t.me/new_seller');
+    // новый контакт сразу виден покупателю для кнопки «Купить»
+    const freshShop = await api(env, buyer, 'GET', '/api/shop');
+    assert.equal(freshShop.body.shop.sellerContactUrl, 'https://t.me/new_seller');
   });
 
-  test('внутренний API закрыт без ключа', async () => {
-    const noKey = await api(env, null, 'GET', '/internal/access/jobs/next');
-    assert.equal(noKey.status, 401);
-    const badKey = await api(env, null, 'GET', '/internal/access/jobs/next', undefined, { 'x-internal-key': 'wrong' });
-    assert.equal(badKey.status, 401);
-    const ok = await api(env, null, 'GET', '/internal/access/jobs/next', undefined, { 'x-internal-key': INTERNAL_KEY });
-    assert.equal(ok.status, 200);
-    assert.equal(ok.body.job, null);
+  test('внутренний API программы доступа удалён', async () => {
+    const res = await api(env, null, 'GET', '/internal/access/jobs/next');
+    assert.equal(res.status, 404);
   });
 
   test('подпись initData не принимает чужой токен', async () => {

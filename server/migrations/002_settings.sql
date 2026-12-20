@@ -2,7 +2,7 @@
 
 INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES
   ('shop_name', 'Boley Store', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  ('welcome_text', 'Аккаунты Telegram с проверенной выдачей. Выберите товар и оформите запрос — продавец подтвердит покупку в чате.', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  ('welcome_text', 'Аккаунты Telegram. Выберите товар и напишите продавцу — покупка проходит в личном чате.', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   ('seller_contact', '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   ('seller_contact_secondary', '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   ('support_contact', '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

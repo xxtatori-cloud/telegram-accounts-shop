@@ -1,7 +1,6 @@
 import type { AppConfig } from './config.js';
 import type { Database } from './db.js';
 import type { Messenger } from './messenger.js';
-import type { AccessService } from './services/access.js';
 import type { OrderService } from './services/orders.js';
 import type { ProductService } from './services/products.js';
 import type { ReviewService } from './services/reviews.js';
@@ -16,7 +15,6 @@ export interface AppContext {
   settings: SettingsService;
   products: ProductService;
   orders: OrderService;
-  access: AccessService;
   reviews: ReviewService;
   stats: StatsService;
   messenger: Messenger;

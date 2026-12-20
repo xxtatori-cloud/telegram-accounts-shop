@@ -155,7 +155,7 @@ export function AdminPayments({ onChanged }: { onChanged: () => void | Promise<v
               <EmptyState
                 icon="check"
                 title="Все заказы обработаны"
-                text="Новые запросы на покупку появятся здесь, а бот пришлёт уведомление обоим администраторам."
+                text="Заказы, ожидающие подтверждения, появятся здесь."
               />
             ) : (
               <div className="stack stack--tight">

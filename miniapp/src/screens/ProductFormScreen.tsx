@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { ApiError, api } from '../api';
-import { AccessDenied, ErrorState, InfoNote, ScreenHeader, Segmented, Spinner, Toggle } from '../components/ui';
+import { AccessDenied, ErrorState, ScreenHeader, Segmented, Spinner, Toggle } from '../components/ui';
 import { useApp } from '../context';
 import { Icon } from '../icons';
 import { haptic } from '../telegram';
-import type { AccountType, AdminProductDetail, DeliveryMode, PaymentMethod } from '../types';
-import { COUNTRY_OPTIONS, digitsOnly, formatCardNumber, normalizePhoneInput, prepareImage } from '../utils';
+import type { AccountType, AdminProductDetail, PaymentMethod } from '../types';
+import { COUNTRY_OPTIONS, digitsOnly, formatCardNumber, prepareImage } from '../utils';
 
 interface FormState {
   title: string;
@@ -25,11 +25,6 @@ interface FormState {
   country: string;
   customCountry: boolean;
   regYear: string;
-  deliveryMode: DeliveryMode;
-  loginPhone: string;
-  manualPath: string;
-  manualUrl: string;
-  manualName: string;
 }
 
 const OTHER_COUNTRY = '__other__';
@@ -54,11 +49,6 @@ function initialState(): FormState {
     country: 'Россия',
     customCountry: false,
     regYear: String(new Date().getFullYear()),
-    deliveryMode: 'auto',
-    loginPhone: '',
-    manualPath: '',
-    manualUrl: '',
-    manualName: '',
   };
 }
 
@@ -102,16 +92,6 @@ function validate(form: FormState, hasExistingImage: boolean): Record<string, st
   const stockNum = Number(form.stock);
   if (form.stock.trim() === '' || !/^\d+$/.test(form.stock) || !Number.isInteger(stockNum) || stockNum < 0 || stockNum > 9999) {
     errors.stock = 'Укажите целое количество от 0 до 9999.';
-  } else if (form.deliveryMode === 'auto' && stockNum > 1) {
-    errors.stock = 'Для автоматической выдачи доступно не больше 1 шт.: один товар — один номер аккаунта.';
-  }
-
-  const phone = form.loginPhone.replace(/[\s\-()]/g, '').replace(/^\+/, '');
-  if (form.deliveryMode === 'auto') {
-    if (!form.loginPhone.trim()) errors.loginPhone = 'Для автоматической выдачи укажите номер аккаунта.';
-    else if (!/^7\d{10}$/.test(phone)) errors.loginPhone = 'Укажите номер в формате +79991234567 или 79991234567.';
-  } else if (form.loginPhone.trim() && !/^\d{7,15}$/.test(phone)) {
-    errors.loginPhone = 'Укажите номер в международном формате, например +79991234567.';
   }
   return errors;
 }
@@ -127,10 +107,7 @@ export function ProductFormScreen({ productId }: { productId?: number }) {
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [uploadingManual, setUploadingManual] = useState(false);
-  const [manualError, setManualError] = useState<string | null>(null);
   const photoInput = useRef<HTMLInputElement>(null);
-  const manualInput = useRef<HTMLInputElement>(null);
   const previewUrlRef = useRef<string | null>(null);
 
   const applyProduct = (p: AdminProductDetail) => {
@@ -153,11 +130,6 @@ export function ProductFormScreen({ productId }: { productId?: number }) {
       country: p.country,
       customCountry: !COUNTRY_OPTIONS.includes(p.country),
       regYear: String(p.regYear),
-      deliveryMode: p.deliveryMode,
-      loginPhone: p.loginPhone ?? '',
-      manualPath: p.manualAttachmentPath ?? '',
-      manualUrl: p.manualAttachmentUrl ?? '',
-      manualName: p.manualAttachmentPath ? p.manualAttachmentPath.split('/').pop() ?? 'Файл' : '',
     });
   };
 
@@ -242,32 +214,6 @@ export function ProductFormScreen({ productId }: { productId?: number }) {
     }
   };
 
-  const onManualPick = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setManualError(null);
-    if (file.size > 20 * 1024 * 1024) {
-      setManualError('Файл больше 20 МБ. Выберите файл меньше.');
-      return;
-    }
-    setUploadingManual(true);
-    try {
-      const res = await api.upload<{ path: string; url: string; name: string; kind: 'image' | 'archive'; size: number }>(
-        '/api/admin/uploads/manual',
-        file,
-        file.name || 'attachment',
-      );
-      setForm((prev) => ({ ...prev, manualPath: res.path, manualUrl: res.url, manualName: res.name || file.name }));
-      toast('Файл прикреплён', 'success');
-    } catch (err) {
-      haptic('error');
-      setManualError(err instanceof Error ? err.message : 'Не удалось загрузить файл.');
-    } finally {
-      setUploadingManual(false);
-    }
-  };
-
   const paymentHint = useMemo(() => {
     const parts: string[] = [];
     if (form.paymentMethods.includes('card')) parts.push('банковская карта');
@@ -302,9 +248,6 @@ export function ProductFormScreen({ productId }: { productId?: number }) {
       accountType: form.accountType,
       country: form.country.trim(),
       regYear: Number(form.regYear),
-      deliveryMode: form.deliveryMode,
-      loginPhone: form.loginPhone.trim() || null,
-      manualAttachmentPath: form.deliveryMode === 'manual' && form.manualPath ? form.manualPath : null,
     };
     if (form.imagePath) payload.imagePath = form.imagePath;
 
@@ -432,7 +375,7 @@ export function ProductFormScreen({ productId }: { productId?: number }) {
               maxLength={1000}
               value={form.extraInfo}
               onChange={(e) => set('extraInfo', e.target.value)}
-              placeholder="Необязательно. Например, условия выдачи или примечание."
+              placeholder="Необязательно. Например, примечание о товаре."
             />
             <div className="textarea-meta">
               <span>Необязательно</span>
@@ -675,157 +618,6 @@ export function ProductFormScreen({ productId }: { productId?: number }) {
         </section>
 
         <section className="card form-card">
-          <h2 className="form-section-title">Выдача аккаунта</h2>
-          <div className="delivery-options" role="radiogroup" aria-label="Способ выдачи">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={form.deliveryMode === 'auto'}
-              className={`pay-option ${form.deliveryMode === 'auto' ? 'is-active' : ''}`}
-              onClick={() => {
-                haptic('select');
-                setForm((prev) => ({
-                  ...prev,
-                  deliveryMode: 'auto',
-                  stock: /^\d+$/.test(prev.stock) && Number(prev.stock) > 1 ? '1' : prev.stock,
-                  manualPath: prev.manualPath,
-                }));
-                setErrors((prev) => {
-                  const next = { ...prev };
-                  delete next.stock;
-                  delete next.loginPhone;
-                  return next;
-                });
-              }}
-            >
-              <span className="pay-option__icon">
-                <Icon name="key" size={22} />
-              </span>
-              <span className="pay-option__text">
-                <strong>Автоматически: номер и код</strong>
-                <small>Программа доступа привяжет вход, бот выдаст номер и перешлёт код</small>
-              </span>
-              <span className="radio-dot" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={form.deliveryMode === 'manual'}
-              className={`pay-option ${form.deliveryMode === 'manual' ? 'is-active' : ''}`}
-              onClick={() => {
-                haptic('select');
-                set('deliveryMode', 'manual');
-                setErrors((prev) => {
-                  const next = { ...prev };
-                  delete next.loginPhone;
-                  return next;
-                });
-              }}
-            >
-              <span className="pay-option__icon">
-                <Icon name="send" size={22} />
-              </span>
-              <span className="pay-option__text">
-                <strong>Вручную: QR-код или TData</strong>
-                <small>Выдаёте аккаунт сами в личном чате, автоматика не запускается</small>
-              </span>
-              <span className="radio-dot" aria-hidden="true" />
-            </button>
-          </div>
-
-          <div className="form-field" data-field="loginPhone">
-            <label htmlFor="pf-phone">Номер аккаунта {form.deliveryMode === 'manual' ? <span className="label-optional">(необязательно)</span> : null}</label>
-            <div className="input-with-icon">
-              <Icon name="phone" size={18} />
-              <input
-                id="pf-phone"
-                type="tel"
-                inputMode="tel"
-                value={form.loginPhone}
-                onChange={(e) => set('loginPhone', normalizePhoneInput(e.target.value))}
-                placeholder="+79991234567"
-                className={errors.loginPhone ? 'is-invalid' : ''}
-                aria-invalid={!!errors.loginPhone}
-                autoComplete="off"
-              />
-            </div>
-            <p className="field-hint">
-              {form.deliveryMode === 'auto'
-                ? 'На этот номер придёт код входа при привязке. Номер увидит покупатель только после подтверждения заказа.'
-                : 'Можно сохранить для себя. Для ручной выдачи номер не обязателен.'}
-            </p>
-            <FieldError message={errors.loginPhone} />
-          </div>
-
-          {form.deliveryMode === 'manual' ? (
-            <div className="form-field">
-              <span className="form-label">QR-код или архив TData <span className="label-optional">(необязательно)</span></span>
-              <input
-                ref={manualInput}
-                type="file"
-                accept=".zip,application/zip,image/png,image/jpeg,image/webp"
-                hidden
-                onChange={(e) => void onManualPick(e)}
-              />
-              {form.manualPath ? (
-                <div className="file-chip">
-                  <span className="file-chip__icon">
-                    <Icon name={form.manualPath.endsWith('.zip') ? 'package' : 'image'} size={20} />
-                  </span>
-                  <span className="file-chip__text">
-                    <strong>{form.manualName || 'Файл'}</strong>
-                    <small>{form.manualPath.endsWith('.zip') ? 'Архив TData' : 'Изображение QR-кода'}</small>
-                  </span>
-                  {form.manualUrl ? (
-                    <a href={form.manualUrl} target="_blank" rel="noreferrer" className="icon-btn icon-btn--small" aria-label="Открыть файл">
-                      <Icon name="external" size={17} />
-                    </a>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--small"
-                    aria-label="Убрать файл"
-                    onClick={() => setForm((prev) => ({ ...prev, manualPath: '', manualUrl: '', manualName: '' }))}
-                  >
-                    <Icon name="x" size={17} />
-                  </button>
-                </div>
-              ) : (
-                <button type="button" className="upload-box" onClick={() => manualInput.current?.click()} disabled={uploadingManual}>
-                  {uploadingManual ? <Spinner size={22} /> : <Icon name="upload" size={22} />}
-                  <span>
-                    <strong>{uploadingManual ? 'Загружаем файл…' : 'Прикрепить файл'}</strong>
-                    <small>PNG, JPEG, WebP или ZIP с TData. До 20 МБ.</small>
-                  </span>
-                </button>
-              )}
-              {form.manualPath ? (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => manualInput.current?.click()} disabled={uploadingManual}>
-                  {uploadingManual ? <Spinner size={16} /> : <Icon name="upload" size={16} />} Заменить файл
-                </button>
-              ) : null}
-              <p className="field-hint">Файл видят только администраторы. Автоматическая выдача для ручного способа не запускается.</p>
-              {manualError ? (
-                <p className="field-error" role="alert">
-                  <Icon name="alert" size={15} /> {manualError}
-                </p>
-              ) : null}
-            </div>
-          ) : (
-            <InfoNote tone="neutral" icon="key">
-              После сохранения откроется карточка товара в админ-панели. Нажмите там «Запросить код», введите код из Telegram и нажмите
-              «Войти» — вход будет привязан. Пока вход не привязан, подтверждать заказы на этот товар нельзя.
-            </InfoNote>
-          )}
-
-          {isEdit && original?.deliveryMode === 'auto' && original.accessState !== 'empty' && original.accessState !== 'sold' ? (
-            <InfoNote tone="warning" icon="alert">
-              Вход уже привязан. Изменение номера аккаунта или способа выдачи сбросит привязку — код придётся запросить заново.
-            </InfoNote>
-          ) : null}
-        </section>
-
-        <section className="card form-card">
           <h2 className="form-section-title">Наличие</h2>
           <div className="form-field" data-field="stock">
             <label htmlFor="pf-stock">Количество в наличии</label>
@@ -834,20 +626,12 @@ export function ProductFormScreen({ productId }: { productId?: number }) {
               type="text"
               inputMode="numeric"
               value={form.stock}
-              onChange={(e) => {
-                const raw = digitsOnly(e.target.value, 4);
-                const next = form.deliveryMode === 'auto' && raw !== '' ? String(Math.min(1, Number(raw))) : raw;
-                set('stock', next);
-              }}
+              onChange={(e) => set('stock', digitsOnly(e.target.value, 4))}
               placeholder="1"
               className={errors.stock ? 'is-invalid' : ''}
               aria-invalid={!!errors.stock}
             />
-            <p className="field-hint">
-              {form.deliveryMode === 'auto'
-                ? 'Для автоматической выдачи — 0 или 1 шт.: один товар соответствует одному номеру аккаунта.'
-                : 'От 0 до 9999. При остатке 0 товар автоматически скрывается из каталога.'}
-            </p>
+            <p className="field-hint">От 0 до 9999. При остатке 0 товар автоматически скрывается из каталога.</p>
             <FieldError message={errors.stock} />
           </div>
           <div className="switch-row">
@@ -865,7 +649,7 @@ export function ProductFormScreen({ productId }: { productId?: number }) {
           <button type="button" className="btn btn-secondary" onClick={() => void cancel()} disabled={saving}>
             Отмена
           </button>
-          <button type="button" className="btn btn-primary form-footer__submit" onClick={() => void submit()} disabled={saving || uploadingPhoto || uploadingManual}>
+          <button type="button" className="btn btn-primary form-footer__submit" onClick={() => void submit()} disabled={saving || uploadingPhoto}>
             {saving ? <Spinner size={20} /> : <Icon name={isEdit ? 'check' : 'upload'} size={19} />}
             {saving ? 'Сохраняем…' : isEdit ? 'Сохранить изменения' : 'Опубликовать'}
           </button>

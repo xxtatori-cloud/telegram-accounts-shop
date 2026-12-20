@@ -27,7 +27,7 @@ export function PurchasesScreen() {
   const cancelOrder = async (order: BuyerOrder) => {
     const ok = await confirm({
       title: 'Отменить запрос?',
-      message: `Заказ №${order.id} будет отменён. Новый запрос можно создать на странице товара.`,
+      message: `Заказ №${order.id} будет отменён.`,
       confirmText: 'Отменить запрос',
       cancelText: 'Оставить',
       tone: 'danger',
@@ -58,7 +58,7 @@ export function PurchasesScreen() {
         <div>
           <p className="eyebrow">Личный кабинет</p>
           <h1>Покупки</h1>
-          <p className="page-heading__lead">Заказы и статус выдачи аккаунтов.</p>
+          <p className="page-heading__lead">Заказы и их статусы.</p>
         </div>
         <button type="button" className="icon-btn" aria-label="Обновить покупки" disabled={refreshing} onClick={() => void reload('manual')}>
           {refreshing ? <Spinner size={20} /> : <Icon name="refresh" size={20} />}
@@ -84,7 +84,7 @@ export function PurchasesScreen() {
         <EmptyState
           icon="bag"
           title="Покупок пока нет"
-          text="Выберите аккаунт в каталоге и отправьте запрос на покупку."
+          text="Выберите аккаунт в каталоге и напишите администратору — покупка проходит в чате."
           action={
             <button type="button" className="btn btn-primary" onClick={() => setTab('home')}>
               В каталог
@@ -145,11 +145,6 @@ export function PurchasesScreen() {
                   </div>
                 ) : null}
 
-                {o.status === 'confirmed' && o.deliveryMode === 'auto' && o.deliveryStage === 'awaiting_login' ? (
-                  <p className="order-card__hint">
-                    <Icon name="key" size={16} /> Откройте заказ, чтобы получить код входа
-                  </p>
-                ) : null}
               </article>
             );
           })}

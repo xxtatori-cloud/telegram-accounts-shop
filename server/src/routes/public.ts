@@ -2,7 +2,6 @@ import type { FastifyInstance } from 'fastify';
 import {
   REVIEW_CHANNEL_URL,
   isProductPublic,
-  purchaseIntentSchema,
   reviewInputSchema,
   type PaymentMethod,
 } from '@shop/shared';
@@ -30,7 +29,6 @@ export async function registerPublicRoutes(app: FastifyInstance, ctx: AppContext
     service: 'tg-account-shop',
     database: 'ok',
     botEnabled: ctx.messenger.enabled,
-    accessConfigured: !!ctx.config.sessionKey && !!ctx.config.internalApiKey,
     reviewChannelId: ctx.settings.getReviewChannelId() || null,
     uptimeSec: Math.round(process.uptime()),
   }));
@@ -128,15 +126,6 @@ export async function registerPublicRoutes(app: FastifyInstance, ctx: AppContext
     return ctx.products.getForViewer(id, user.id, isAdmin(ctx, req));
   });
 
-  app.post('/api/products/:id/purchase-intent', { preHandler: authenticate }, async (req) => {
-    const user = currentUser(req);
-    const id = parseId((req.params as { id?: string }).id, 'Товар');
-    const body = parseBody(purchaseIntentSchema, req.body);
-    ctx.upsertUser(user);
-    const result = await ctx.orders.purchaseIntent(user.id, id, body.paymentMethod);
-    return result;
-  });
-
   app.get('/api/orders/my', { preHandler: authenticate }, async (req) => {
     const user = currentUser(req);
     return { items: ctx.orders.listMyOrders(user.id) };
@@ -153,13 +142,6 @@ export async function registerPublicRoutes(app: FastifyInstance, ctx: AppContext
     const id = parseId((req.params as { id?: string }).id, 'Заказ');
     const result = await ctx.orders.cancelOrder(id, user.id);
     return { order: ctx.orders.getMyOrder(user.id, id), alreadyCancelled: result.alreadyCancelled };
-  });
-
-  app.post('/api/orders/:id/code-request', { preHandler: authenticate }, async (req) => {
-    const user = currentUser(req);
-    const id = parseId((req.params as { id?: string }).id, 'Заказ');
-    await ctx.access.requestCode(id, user.id);
-    return { order: ctx.orders.getMyOrder(user.id, id) };
   });
 
   app.post('/api/reviews', { preHandler: authenticate }, async (req) => {

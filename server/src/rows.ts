@@ -29,11 +29,6 @@ export interface ProductRow {
   account_type: 'new' | 'old';
   country: string;
   reg_year: number;
-  login_phone: string | null;
-  delivery_mode: 'auto' | 'manual';
-  manual_attachment_path: string | null;
-  access_state: 'empty' | 'ready' | 'reserved' | 'sold';
-  cloud_password_enc: string | null;
   views_count: number;
   sales_count: number;
   created_by: number;
@@ -51,7 +46,6 @@ export interface OrderRow {
   price_stars_snapshot: number | null;
   payment_method: 'stars' | 'card';
   status: 'pending' | 'confirmed' | 'rejected' | 'cancelled';
-  delivery_stage: 'awaiting_login' | 'delivered' | 'delivery_failed' | null;
   created_at: string;
   updated_at: string;
   confirmed_at: string | null;
@@ -62,14 +56,6 @@ export interface OrderRow {
   review_id: number | null;
   admin_message_id: number | null;
   note: string | null;
-  code_requests_count: number;
-  code_requested_at: string | null;
-  last_code_enc: string | null;
-  last_code_sent_at: string | null;
-  pending_code_enc: string | null;
-  pending_code_at: string | null;
-  delivery_started_at: string | null;
-  delivery_deadline_at: string | null;
 }
 
 export interface ReviewRow {
@@ -88,28 +74,6 @@ export interface ReviewRow {
   created_at: string;
 }
 
-export interface AccessJobRow {
-  id: number;
-  product_id: number;
-  type: 'bind_request' | 'bind_confirm';
-  payload_enc: string | null;
-  status: 'pending' | 'processing' | 'done' | 'error';
-  error: string | null;
-  created_at: string;
-  updated_at: string;
-  processed_at: string | null;
-}
-
-export interface TelegramSessionRow {
-  product_id: number;
-  order_id: number | null;
-  phone: string;
-  session_enc: string;
-  baseline_hashes: string;
-  created_at: string;
-  updated_at: string;
-}
-
 export interface OrderWithBuyerRow extends OrderRow {
   buyer_username: string | null;
   buyer_first_name: string | null;
@@ -117,11 +81,7 @@ export interface OrderWithBuyerRow extends OrderRow {
   buyer_photo_url: string | null;
   buyer_created_at: string;
   product_image_path: string | null;
-  product_delivery_mode: 'auto' | 'manual' | null;
-  product_access_state: 'empty' | 'ready' | 'reserved' | 'sold' | null;
-  product_login_phone: string | null;
   product_title_current: string | null;
   product_is_deleted: number | null;
   product_deleted_at: string | null;
-  has_session: number;
 }

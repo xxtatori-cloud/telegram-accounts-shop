@@ -1,17 +1,14 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { BottomSheet, Badge, CopyButton, InfoNote, Spinner } from '../components/ui';
+import { BottomSheet, Badge, InfoNote, Spinner } from '../components/ui';
 import { useApp } from '../context';
 import { Icon } from '../icons';
 import { copyToClipboard, haptic, openTelegramUrl } from '../telegram';
 import type { AdminOrder } from '../types';
 import {
-  DELIVERY_MODE_LABELS,
   PAYMENT_LABELS,
-  accessStateBadge,
   adminStatusBadge,
   buyerName,
-  formatDate,
   formatDateTime,
   formatRub,
   formatStars,
@@ -26,13 +23,9 @@ export function useOrderActions(onChanged: Changed) {
   const [busy, setBusy] = useState<string | null>(null);
 
   const confirmOrder = async (order: AdminOrder): Promise<boolean> => {
-    const message =
-      order.deliveryMode === 'auto'
-        ? 'Бот отправит покупателю номер аккаунта и инструкцию по входу. Подтвердите, что оплата получена.'
-        : 'Покупатель получит сообщение о подтверждении. Выдайте аккаунт в личном чате (QR-код или TData).';
     const ok = await confirm({
       title: `Подтвердить покупку №${order.id}?`,
-      message,
+      message: 'Покупатель получит сообщение о подтверждении. Подтвердите, что оплата получена.',
       confirmText: 'Подтвердить покупку',
     });
     if (!ok) return false;
@@ -71,45 +64,7 @@ export function useOrderActions(onChanged: Changed) {
     }
   };
 
-  const resendNumber = async (order: AdminOrder): Promise<void> => {
-    setBusy(`resend:${order.id}`);
-    try {
-      await api.post(`/api/admin/orders/${order.id}/resend-number`);
-      haptic('success');
-      toast('Номер отправлен покупателю повторно', 'success');
-      await onChanged();
-    } catch (err) {
-      haptic('error');
-      toast(err instanceof Error ? err.message : 'Не удалось отправить номер повторно.', 'error');
-      await onChanged();
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const manualDeliver = async (order: AdminOrder): Promise<void> => {
-    const ok = await confirm({
-      title: 'Отметить заказ как выданный?',
-      message: 'Покупатель получит сообщение о завершении выдачи и сможет оставить отзыв. Используйте, если аккаунт уже передан вручную.',
-      confirmText: 'Отметить выданным',
-    });
-    if (!ok) return;
-    setBusy(`manual:${order.id}`);
-    try {
-      await api.post(`/api/admin/orders/${order.id}/manual-deliver`);
-      haptic('success');
-      toast('Заказ отмечен как выданный', 'success');
-      await onChanged();
-    } catch (err) {
-      haptic('error');
-      toast(err instanceof Error ? err.message : 'Не удалось отметить заказ выданным.', 'error');
-      await onChanged();
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return { busy, confirmOrder, rejectOrder, resendNumber, manualDeliver };
+  return { busy, confirmOrder, rejectOrder };
 }
 
 export async function openBuyerChat(order: AdminOrder, toast: (message: string, tone?: 'success' | 'error' | 'info') => void) {
@@ -126,13 +81,6 @@ export async function openBuyerChat(order: AdminOrder, toast: (message: string, 
 export function pendingBlockReason(order: AdminOrder): string | null {
   if (order.canConfirm) return null;
   if (order.productIsDeleted) return 'Товар удалён. Подтвердить заказ нельзя — отклоните его и свяжитесь с покупателем.';
-  if (order.deliveryMode === 'auto') {
-    if (order.productAccessState === 'empty') {
-      return 'Вход в аккаунт не привязан. Откройте раздел «Товары», в карточке товара нажмите «Запросить код» и завершите привязку входа.';
-    }
-    if (order.productAccessState === 'sold') return 'Аккаунт этого товара уже продан по другому заказу. Автоматически подтвердить заказ нельзя.';
-    if (order.productAccessState === 'reserved') return 'Аккаунт зарезервирован под другой заказ. Автоматически подтвердить заказ нельзя.';
-  }
   return 'Подтвердить заказ сейчас нельзя: товар снят с продажи, скрыт или закончился.';
 }
 
@@ -247,12 +195,9 @@ export function AdminOrderSheet({
 
   if (!order) return null;
   const badge = adminStatusBadge(order);
-  const accessBadge = accessStateBadge(order.productAccessState);
   const reasonBlock = pendingBlockReason(order);
   const isConfirmBusy = busy === `confirm:${order.id}`;
   const isRejectBusy = busy === `reject:${order.id}`;
-  const isResendBusy = busy === `resend:${order.id}`;
-  const isManualBusy = busy === `manual:${order.id}`;
   const anyBusy = !!busy;
 
   const saveNote = async () => {
@@ -284,7 +229,6 @@ export function AdminOrderSheet({
       <div className="sheet__body">
         <div className="order-sheet__badges">
           <Badge tone={badge.tone}>{badge.label}</Badge>
-          {order.status === 'confirmed' && order.deliveryMode === 'auto' ? <Badge tone={accessBadge.tone}>{accessBadge.label}</Badge> : null}
           {order.reviewLeft ? (
             <Badge tone="muted" icon="star">
               Отзыв оставлен
@@ -307,33 +251,10 @@ export function AdminOrderSheet({
           ) : null}
         </div>
 
-        {order.deliveryMode === 'auto' && order.lastCode ? (
-          <div className="code-box">
-            <div className="code-box__top">
-              <span className="copy-row__label">Последний код входа</span>
-              <CopyButton text={order.lastCode} label="Копировать" small />
-            </div>
-            <p className="code-box__code">{order.lastCode}</p>
-            {order.cloudPassword ? (
-              <div className="cloud-password">
-                <div>
-                  <p className="copy-row__label">Облачный пароль</p>
-                  <p className="cloud-password__value">{order.cloudPassword}</p>
-                </div>
-                <CopyButton text={order.cloudPassword} label="Копировать" small />
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
         {order.status === 'pending' ? (
           reasonBlock ? (
             <InfoNote tone="warning" icon="alert">
               {reasonBlock}
-            </InfoNote>
-          ) : order.deliveryMode === 'auto' && order.productAccessState === 'reserved' ? (
-            <InfoNote tone="neutral" icon="key">
-              После подтверждения бот сразу отправит покупателю номер аккаунта и инструкцию по входу.
             </InfoNote>
           ) : null
         ) : null}
@@ -386,29 +307,6 @@ export function AdminOrderSheet({
           )
         ) : null}
 
-        {order.status === 'confirmed' && order.deliveryMode === 'auto' && (order.canResendNumber || order.canManualDeliver) ? (
-          <div className="order-sheet__actions">
-            {order.canResendNumber ? (
-              <button type="button" className="btn btn-secondary btn-block" disabled={anyBusy} onClick={() => void actions.resendNumber(order)}>
-                {isResendBusy ? <Spinner size={18} /> : <Icon name="send" size={18} />}
-                {isResendBusy ? 'Отправляем…' : 'Отправить номер повторно'}
-              </button>
-            ) : null}
-            {order.canManualDeliver ? (
-              <button type="button" className="btn btn-secondary btn-block" disabled={anyBusy} onClick={() => void actions.manualDeliver(order)}>
-                {isManualBusy ? <Spinner size={18} /> : <Icon name="check" size={18} />}
-                {isManualBusy ? 'Отмечаем…' : 'Отметить как выданный вручную'}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {order.status === 'confirmed' && order.deliveryMode === 'manual' ? (
-          <InfoNote tone="neutral" icon="send">
-            Ручная выдача: отправьте покупателю QR-код или архив TData в личном чате. Автоматика для этого заказа не запускается.
-          </InfoNote>
-        ) : null}
-
         <section className="order-sheet__section">
           <h3>Товар и оплата</h3>
           <dl className="spec-table spec-table--compact">
@@ -438,10 +336,6 @@ export function AdminOrderSheet({
               </div>
             ) : null}
             <div>
-              <dt>Выдача</dt>
-              <dd>{DELIVERY_MODE_LABELS[order.deliveryMode]}</dd>
-            </div>
-            <div>
               <dt>Создан</dt>
               <dd>{formatDateTime(order.createdAt)}</dd>
             </div>
@@ -462,22 +356,6 @@ export function AdminOrderSheet({
                   {order.rejectedBy ? <span className="spec-table__sub">Админ ID {order.rejectedBy}</span> : null}
                 </dd>
               </div>
-            ) : null}
-            {order.status === 'confirmed' && order.deliveryMode === 'auto' ? (
-              <>
-                <div>
-                  <dt>Запросов кода</dt>
-                  <dd>
-                    {order.codeRequestsCount} из 5{order.codeRequestPending ? ' · запрос обрабатывается' : ''}
-                  </dd>
-                </div>
-                {order.deliveryDeadlineAt ? (
-                  <div>
-                    <dt>Ждём вход до</dt>
-                    <dd>{formatDate(order.deliveryDeadlineAt)}</dd>
-                  </div>
-                ) : null}
-              </>
             ) : null}
           </dl>
         </section>

@@ -9,7 +9,7 @@
 #
 # Пользователь tgshop должен иметь право писать в /opt/tgshop (data, server/uploads, backups).
 [Unit]
-Description=Telegram-магазин аккаунтов (API, бот, программа доступа)
+Description=Telegram-магазин аккаунтов (API, бот, Mini App)
 After=network-online.target
 Wants=network-online.target
 

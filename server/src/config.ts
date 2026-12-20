@@ -19,11 +19,6 @@ export interface AppConfig {
   uploadDir: string;
   publicDir: string;
   migrationsDir: string;
-  sessionSecret: string;
-  sessionKey: string;
-  internalApiKey: string;
-  tgApiId: string;
-  tgApiHash: string;
   reviewChannelId: string;
   reviewChannel: string;
   allowDevAuth: boolean;
@@ -71,9 +66,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const port = Number(env.PORT || 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT указан неверно.');
 
-  const sessionKey = (env.SESSION_KEY || '').trim();
-  const internalApiKey = (env.INTERNAL_API_KEY || sessionKey).trim();
-
   return {
     nodeEnv: env.NODE_ENV || 'development',
     port,
@@ -86,11 +78,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     uploadDir: resolveFromRepo(env.UPLOAD_DIR || '', path.join(SERVER_ROOT, 'uploads')),
     publicDir: path.join(SERVER_ROOT, 'public'),
     migrationsDir: path.join(SERVER_ROOT, 'migrations'),
-    sessionSecret: (env.SESSION_SECRET || '').trim(),
-    sessionKey,
-    internalApiKey,
-    tgApiId: (env.TG_API_ID || '').trim(),
-    tgApiHash: (env.TG_API_HASH || '').trim(),
     reviewChannelId: (env.REVIEW_CHANNEL_ID || '').trim(),
     reviewChannel: (env.REVIEW_CHANNEL || REVIEW_CHANNEL_DEFAULT).trim() || REVIEW_CHANNEL_DEFAULT,
     allowDevAuth: parseBool(env.ALLOW_DEV_AUTH, false),

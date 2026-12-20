@@ -186,7 +186,7 @@ export function AdminOrders({ onChanged }: { onChanged: () => void | Promise<voi
         <EmptyState
           icon="bag"
           title={hasFilters ? 'Ничего не найдено' : 'Заказов пока нет'}
-          text={hasFilters ? 'Попробуйте изменить фильтры или поисковый запрос.' : 'Заказы появятся здесь, когда покупатели начнут отправлять запросы на покупку.'}
+          text={hasFilters ? 'Попробуйте изменить фильтры или поисковый запрос.' : 'Заказов пока нет.'}
           action={
             hasFilters ? (
               <button
@@ -244,7 +244,7 @@ export function AdminOrders({ onChanged }: { onChanged: () => void | Promise<voi
                       <td>
                         <strong>{order.productTitle}</strong>
                         <small>
-                          {order.deliveryMode === 'auto' ? 'Авто: номер и код' : 'Вручную'} · {order.priceRub !== null ? `${order.priceRub} ₽` : ''}
+                          {order.priceRub !== null ? `${order.priceRub} ₽` : ''}
                           {order.priceRub !== null && order.priceStars !== null ? ' / ' : ''}
                           {order.priceStars !== null ? `${order.priceStars} Stars` : ''}
                         </small>

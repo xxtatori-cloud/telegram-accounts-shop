@@ -86,10 +86,6 @@ export class ReviewService {
       if (order.status !== 'confirmed') {
         throw new AppError(409, 'ORDER_NOT_CONFIRMED', 'Оставить отзыв можно только по подтверждённому заказу.');
       }
-      const product = this.db.get<{ delivery_mode: string }>('SELECT delivery_mode FROM products WHERE id = ?', [order.product_id]);
-      if (product?.delivery_mode === 'auto' && order.delivery_stage !== 'delivered') {
-        throw new AppError(409, 'ORDER_NOT_DELIVERED', 'Оставить отзыв можно после завершения автоматической выдачи аккаунта.');
-      }
       if (order.review_left || order.review_id) {
         throw new AppError(409, 'REVIEW_ALREADY_LEFT', 'Вы уже оставили отзыв по этому заказу.');
       }

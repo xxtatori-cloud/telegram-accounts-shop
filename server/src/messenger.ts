@@ -1,11 +1,5 @@
 import { Bot, GrammyError, HttpError, InlineKeyboard } from 'grammy';
-import {
-  PAYMENT_LABELS,
-  adminPriceText,
-  type DeliveryStage,
-  type OrderStatus,
-  type PaymentMethod,
-} from '@shop/shared';
+import { PAYMENT_LABELS, adminPriceText, type OrderStatus, type PaymentMethod } from '@shop/shared';
 import type { AppConfig } from './config.js';
 import { nowIso, type Database } from './db.js';
 import { errorMessage } from './errors.js';
@@ -13,7 +7,7 @@ import { log } from './logger.js';
 import type { OrderRow, UserRow } from './rows.js';
 import type { SettingsService } from './settings.js';
 
-export type OrderUpdateEvent = 'confirmed' | 'rejected' | 'cancelled' | 'note' | 'delivery' | 'delivered' | 'failed';
+export type OrderUpdateEvent = 'confirmed' | 'rejected' | 'cancelled' | 'note';
 
 export interface ChannelCheck {
   ok: boolean;
@@ -30,19 +24,7 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   cancelled: 'Отменён',
 };
 
-export const DELIVERY_STAGE_LABELS: Record<DeliveryStage, string> = {
-  awaiting_login: 'Ждём вход',
-  delivered: 'Выдан',
-  delivery_failed: 'Нужна помощь',
-};
-
-export function orderStatusLabel(order: Pick<OrderRow, 'status' | 'delivery_stage'>): string {
-  if (order.status === 'confirmed') {
-    if (order.delivery_stage === 'awaiting_login') return 'Подтверждён · Ждём вход';
-    if (order.delivery_stage === 'delivered') return 'Подтверждён · Выдан';
-    if (order.delivery_stage === 'delivery_failed') return 'Подтверждён · Нужна помощь';
-    return 'Подтверждён';
-  }
+export function orderStatusLabel(order: Pick<OrderRow, 'status'>): string {
   return ORDER_STATUS_LABELS[order.status];
 }
 
@@ -80,7 +62,6 @@ export function renderAdminOrderText(order: OrderRow, buyer: Pick<UserRow, 'user
   ];
   if (order.status === 'confirmed') {
     lines.push(`Подтвердил: ID ${order.confirmed_by ?? '—'} · ${formatDateMsk(order.confirmed_at)}`);
-    if (order.delivery_stage) lines.push(`Выдача: ${DELIVERY_STAGE_LABELS[order.delivery_stage]}`);
     if (order.review_left) lines.push('Отзыв: оставлен');
   } else if (order.status === 'rejected') {
     lines.push(`Отклонил: ID ${order.rejected_by ?? '—'} · ${formatDateMsk(order.rejected_at ?? order.updated_at)}`);
@@ -98,9 +79,6 @@ function shortUpdateText(order: OrderRow, actorAdminId: number | null, event: Or
   if (event === 'confirmed') return `Заказ №${order.id}: покупка подтверждена ${actor}.`;
   if (event === 'rejected') return `Заказ №${order.id}: запрос отклонён ${actor}.`;
   if (event === 'cancelled') return `Заказ №${order.id}: покупатель отменил запрос.`;
-  if (event === 'delivered') return `Заказ №${order.id}: покупатель вошёл в аккаунт, выдача завершена.`;
-  if (event === 'failed') return `Заказ №${order.id}: автоматическая выдача не завершена, нужна помощь администратора.`;
-  if (event === 'delivery') return `Заказ №${order.id}: статус выдачи изменён — ${order.delivery_stage ? DELIVERY_STAGE_LABELS[order.delivery_stage] : '—'}.`;
   return `Заказ №${order.id}: статус обновлён.`;
 }
 
@@ -151,7 +129,6 @@ export class Messenger {
       { command: 'admin', description: 'Админ-панель' },
       { command: 'orders', description: 'Последние заказы' },
       { command: 'stats', description: 'Статистика' },
-      { command: 'access', description: 'Привязка входа в аккаунты' },
     ];
     try {
       await this.bot.api.setMyCommands(baseCommands);

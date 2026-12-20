@@ -104,7 +104,7 @@ export function AdminModeration({ onChanged }: { onChanged: () => void | Promise
         <EmptyState
           icon="bag"
           title="Новых запросов нет"
-          text="Когда покупатель нажмёт «Перейти к администратору», заказ появится здесь, а бот пришлёт уведомление с кнопками."
+          text="Здесь появляются заказы, ожидающие подтверждения оплаты."
           action={
             <button type="button" className="btn btn-secondary" onClick={() => push({ name: 'admin', section: 'orders' })}>
               Все заказы
@@ -138,10 +138,6 @@ export function AdminModeration({ onChanged }: { onChanged: () => void | Promise
                     </span>
                     <span>
                       <Icon name="wallet" size={16} /> {orderPriceShort(order)} · {PAYMENT_LABELS[order.paymentMethod]}
-                    </span>
-                    <span>
-                      <Icon name={order.deliveryMode === 'auto' ? 'key' : 'send'} size={16} />{' '}
-                      {order.deliveryMode === 'auto' ? 'Авто: номер и код' : 'Вручную: QR-код или TData'}
                     </span>
                   </div>
 

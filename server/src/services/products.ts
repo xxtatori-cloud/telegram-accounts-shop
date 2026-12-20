@@ -1,11 +1,10 @@
 import {
-  PHONE_REQUIRED_ERROR,
   buildPurchaseMessage,
   isProductPublic,
   normalizeCard,
-  normalizePhone,
   productInputSchema,
   productPatchSchema,
+  purchasePriceText,
   zodFieldErrors,
   type PaymentMethod,
   type ProductInput,
@@ -14,7 +13,7 @@ import {
 import type { AppConfig } from '../config.js';
 import { nowIso, type Database, type SqlParam } from '../db.js';
 import { AppError } from '../errors.js';
-import type { AccessJobRow, ProductRow } from '../rows.js';
+import type { ProductRow } from '../rows.js';
 import type { SettingsService } from '../settings.js';
 
 export function uploadUrl(relativePath: string | null | undefined): string | null {
@@ -58,31 +57,17 @@ export interface ProductPreview {
   accountType: 'new' | 'old';
   country: string;
   regYear: number;
-  deliveryMode: 'auto' | 'manual';
   viewsCount: number;
   salesCount: number;
   createdAt: string;
-  purchasePreviews: Partial<Record<PaymentMethod, string>>;
+  purchaseMessage: string;
 }
 
 export interface AdminProduct extends ProductPreview {
   cardNumber: string | null;
-  loginPhone: string | null;
-  manualAttachmentPath: string | null;
-  manualAttachmentUrl: string | null;
-  accessState: 'empty' | 'ready' | 'reserved' | 'sold';
   createdBy: number;
   updatedAt: string;
   deletedAt: string | null;
-  hasSession: boolean;
-  accessJob: {
-    id: number;
-    type: 'bind_request' | 'bind_confirm';
-    status: 'pending' | 'processing' | 'done' | 'error';
-    error: string | null;
-    createdAt: string;
-    updatedAt: string;
-  } | null;
 }
 
 export function parsePaymentMethods(raw: string): PaymentMethod[] {
@@ -99,6 +84,14 @@ export function buildSearchText(title: string, description: string, extraInfo: s
   return [title, description, extraInfo ?? ''].join(' ').toLocaleLowerCase('ru').replace(/\s+/g, ' ').trim();
 }
 
+/** Текст для покупателя: «Привет! Хочу купить: <название> (товар №<id>) за <цена>.» */
+export function productPurchaseMessage(row: Pick<ProductRow, 'id' | 'title' | 'price_rub' | 'price_stars' | 'payment_methods'>): string {
+  const methods = parsePaymentMethods(row.payment_methods);
+  const method: PaymentMethod = methods.includes('card') || !methods.includes('stars') ? 'card' : 'stars';
+  const price = purchasePriceText(method, { priceRub: row.price_rub, priceStars: row.price_stars });
+  return buildPurchaseMessage(row.title, row.id, price);
+}
+
 const PUBLIC_CONDITION = 'is_deleted = 0 AND is_published = 1 AND is_available = 1 AND stock > 0';
 
 export class ProductService {
@@ -111,10 +104,6 @@ export class ProductService {
   ) {}
 
   toPreview(row: ProductRow): ProductPreview {
-    const methods = parsePaymentMethods(row.payment_methods);
-    const prices = { priceRub: row.price_rub, priceStars: row.price_stars };
-    const purchasePreviews: Partial<Record<PaymentMethod, string>> = {};
-    for (const m of methods) purchasePreviews[m] = buildPurchaseMessage(row.title, m, prices);
     return {
       id: row.id,
       title: row.title,
@@ -123,7 +112,7 @@ export class ProductService {
       imageUrl: uploadUrl(row.image_path),
       priceRub: row.price_rub,
       priceStars: row.price_stars,
-      paymentMethods: methods,
+      paymentMethods: parsePaymentMethods(row.payment_methods),
       stock: row.stock,
       isAvailable: !!row.is_available,
       isPublished: !!row.is_published,
@@ -139,43 +128,20 @@ export class ProductService {
       accountType: row.account_type,
       country: row.country,
       regYear: row.reg_year,
-      deliveryMode: row.delivery_mode,
       viewsCount: row.views_count,
       salesCount: row.sales_count,
       createdAt: row.created_at,
-      purchasePreviews,
+      purchaseMessage: productPurchaseMessage(row),
     };
   }
 
-  latestJob(productId: number): AccessJobRow | undefined {
-    return this.db.get<AccessJobRow>('SELECT * FROM access_jobs WHERE product_id = ? ORDER BY id DESC LIMIT 1', [productId]);
-  }
-
   toAdmin(row: ProductRow): AdminProduct {
-    const preview = this.toPreview(row);
-    const job = this.latestJob(row.id);
-    const hasSession = !!this.db.get('SELECT 1 AS x FROM telegram_sessions WHERE product_id = ?', [row.id]);
     return {
-      ...preview,
+      ...this.toPreview(row),
       cardNumber: row.card_number,
-      loginPhone: row.login_phone,
-      manualAttachmentPath: row.manual_attachment_path,
-      manualAttachmentUrl: uploadUrl(row.manual_attachment_path),
-      accessState: row.access_state,
       createdBy: row.created_by,
       updatedAt: row.updated_at,
       deletedAt: row.deleted_at,
-      hasSession,
-      accessJob: job
-        ? {
-            id: job.id,
-            type: job.type,
-            status: job.status,
-            error: job.error,
-            createdAt: job.created_at,
-            updatedAt: job.updated_at,
-          }
-        : null,
     };
   }
 
@@ -347,18 +313,15 @@ export class ProductService {
 
   create(input: ProductInput, adminId: number): ProductRow {
     const now = nowIso();
-    const isAuto = input.deliveryMode === 'auto';
     const methods = [...new Set(input.paymentMethods)];
-    const phone = input.loginPhone ? (isAuto ? normalizePhone(input.loginPhone) : input.loginPhone.trim()) : null;
     const card = methods.includes('card') ? normalizeCard(input.cardNumber ?? '') : null;
     const published = input.stock > 0 && input.isPublished ? 1 : 0;
     const res = this.db.run(
       `INSERT INTO products (
         title, description, extra_info, search_text, image_path, price_rub, price_stars, payment_methods, card_number,
         stock, is_available, is_published, is_deleted, has_premium, has_spam_block, account_type, country, reg_year,
-        login_phone, delivery_mode, manual_attachment_path, access_state, views_count, sales_count,
-        created_by, created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 'empty', 0, 0, ?, ?, ?, NULL)`,
+        views_count, sales_count, created_by, created_at, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NULL)`,
       [
         input.title,
         input.description,
@@ -377,9 +340,6 @@ export class ProductService {
         input.accountType,
         input.country,
         input.regYear,
-        phone,
-        input.deliveryMode,
-        isAuto ? null : input.manualAttachmentPath,
         adminId,
         now,
         now,
@@ -420,9 +380,6 @@ export class ProductService {
       accountType: patch.accountType ?? current.account_type,
       country: patch.country ?? current.country,
       regYear: patch.regYear ?? current.reg_year,
-      deliveryMode: patch.deliveryMode ?? current.delivery_mode,
-      loginPhone: patch.loginPhone !== undefined ? patch.loginPhone : current.login_phone,
-      manualAttachmentPath: patch.manualAttachmentPath !== undefined ? patch.manualAttachmentPath : current.manual_attachment_path,
     };
 
     const parsed = productInputSchema.safeParse(candidate);
@@ -431,73 +388,44 @@ export class ProductService {
       throw new AppError(422, 'VALIDATION_ERROR', message, fields);
     }
     const data = parsed.data;
-    const newMode = data.deliveryMode;
-    const newPhone = data.loginPhone ? (newMode === 'auto' ? normalizePhone(data.loginPhone) : data.loginPhone.trim()) : null;
-    const identityChanged = newMode !== current.delivery_mode || (newMode === 'auto' && newPhone !== current.login_phone);
-    const isReservedOrSold = current.access_state === 'reserved' || current.access_state === 'sold';
-
-    if (identityChanged && current.access_state === 'reserved') {
-      throw new AppError(409, 'ACCESS_RESERVED', 'Покупатель сейчас входит в аккаунт. Дождитесь завершения выдачи, прежде чем менять способ выдачи или номер.');
-    }
-    // Проданный товар нельзя переназначить на другой номер или способ выдачи.
-    if (identityChanged && current.access_state === 'sold') {
-      throw new AppError(409, 'ACCESS_SOLD', 'Товар уже продан. Нельзя изменить способ выдачи или номер аккаунта у проданного товара.');
-    }
-
-    const resetAccess = current.access_state === 'ready' && identityChanged;
     const methods = [...new Set(data.paymentMethods)];
     const nextCard = methods.includes('card') ? normalizeCard(data.cardNumber ?? '') : null;
-    const nextManualAttachment = newMode === 'manual' ? data.manualAttachmentPath : null;
-    const nextCloud = resetAccess || newMode === 'manual' ? null : current.cloud_password_enc;
 
     const isDeleted = patch.isDeleted !== undefined ? (patch.isDeleted ? 1 : 0) : current.is_deleted;
     const deletedAt = patch.isDeleted !== undefined ? (patch.isDeleted ? nowIso() : null) : current.deleted_at;
     const now = nowIso();
 
-    this.db.tx(() => {
-      if (resetAccess) {
-        this.db.run('DELETE FROM telegram_sessions WHERE product_id = ?', [id]);
-        this.db.run('DELETE FROM access_pending WHERE product_id = ?', [id]);
-        this.db.run('DELETE FROM access_jobs WHERE product_id = ?', [id]);
-      }
-      this.db.run(
-        `UPDATE products SET
-          title = ?, description = ?, extra_info = ?, search_text = ?, image_path = ?, price_rub = ?, price_stars = ?,
-          payment_methods = ?, card_number = ?, stock = ?, is_available = ?, is_published = ?, is_deleted = ?,
-          has_premium = ?, has_spam_block = ?, account_type = ?, country = ?, reg_year = ?, login_phone = ?,
-          delivery_mode = ?, manual_attachment_path = ?, access_state = ?, cloud_password_enc = ?,
-          updated_at = ?, deleted_at = ?
-         WHERE id = ?`,
-        [
-          data.title,
-          data.description,
-          data.extraInfo,
-          buildSearchText(data.title, data.description, data.extraInfo),
-          data.imagePath,
-          data.priceRub,
-          data.priceStars,
-          JSON.stringify(methods),
-          nextCard,
-          data.stock,
-          data.isAvailable ? 1 : 0,
-          data.stock > 0 && data.isPublished ? 1 : 0,
-          isDeleted,
-          data.hasPremium ? 1 : 0,
-          data.hasSpamBlock ? 1 : 0,
-          data.accountType,
-          data.country,
-          data.regYear,
-          newPhone,
-          data.deliveryMode,
-          nextManualAttachment,
-          resetAccess ? 'empty' : current.access_state,
-          nextCloud,
-          now,
-          deletedAt,
-          id,
-        ],
-      );
-    });
+    this.db.run(
+      `UPDATE products SET
+        title = ?, description = ?, extra_info = ?, search_text = ?, image_path = ?, price_rub = ?, price_stars = ?,
+        payment_methods = ?, card_number = ?, stock = ?, is_available = ?, is_published = ?, is_deleted = ?,
+        has_premium = ?, has_spam_block = ?, account_type = ?, country = ?, reg_year = ?,
+        updated_at = ?, deleted_at = ?
+       WHERE id = ?`,
+      [
+        data.title,
+        data.description,
+        data.extraInfo,
+        buildSearchText(data.title, data.description, data.extraInfo),
+        data.imagePath,
+        data.priceRub,
+        data.priceStars,
+        JSON.stringify(methods),
+        nextCard,
+        data.stock,
+        data.isAvailable ? 1 : 0,
+        data.stock > 0 && data.isPublished ? 1 : 0,
+        isDeleted,
+        data.hasPremium ? 1 : 0,
+        data.hasSpamBlock ? 1 : 0,
+        data.accountType,
+        data.country,
+        data.regYear,
+        now,
+        deletedAt,
+        id,
+      ],
+    );
     return this.requireRow(id);
   }
 

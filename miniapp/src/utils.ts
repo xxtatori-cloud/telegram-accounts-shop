@@ -1,4 +1,4 @@
-import type { AccessState, AccountType, AdminSettings, BuyerOrder, DeliveryMode, DeliveryStage, OrderStatus, PaymentMethod } from './types';
+import type { AccountType, AdminSettings, BuyerOrder, OrderStatus, PaymentMethod, Product } from './types';
 
 export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   card: 'Банковская карта',
@@ -10,24 +10,6 @@ export const STATUS_LABELS: Record<OrderStatus, string> = {
   confirmed: 'Подтверждён',
   rejected: 'Отклонён',
   cancelled: 'Отменён',
-};
-
-export const STAGE_LABELS: Record<DeliveryStage, string> = {
-  awaiting_login: 'Ждём вход',
-  delivered: 'Выдан',
-  delivery_failed: 'Нужна помощь',
-};
-
-export const ACCESS_STATE_LABELS: Record<AccessState, string> = {
-  empty: 'Вход не привязан',
-  ready: 'Вход привязан',
-  reserved: 'Ждёт покупателя',
-  sold: 'Продан',
-};
-
-export const DELIVERY_MODE_LABELS: Record<DeliveryMode, string> = {
-  auto: 'Автоматически: номер и код',
-  manual: 'Вручную: QR-код или TData',
 };
 
 export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
@@ -117,46 +99,35 @@ export function orderPriceShort(order: Pick<BuyerOrder, 'paymentMethod' | 'price
   return formatRub(order.priceRub);
 }
 
+/** Готовый текст сообщения администратору о покупке этого товара. */
+export function purchaseMessage(product: Pick<Product, 'id' | 'title' | 'priceRub' | 'priceStars' | 'paymentMethods'>): string {
+  let price: string;
+  if (product.priceRub !== null) price = formatRub(product.priceRub);
+  else if (product.priceStars !== null) price = `${formatNumber(product.priceStars)} Telegram Stars`;
+  else price = 'цену у администратора';
+  return `Привет! Хочу купить: ${product.title} (товар №${product.id}) за ${price}.`;
+}
+
 /** Бейдж статуса покупательского заказа. */
-export function buyerStatusBadge(order: Pick<BuyerOrder, 'status' | 'deliveryMode' | 'deliveryStage'>): { label: string; tone: Tone } {
+export function buyerStatusBadge(order: Pick<BuyerOrder, 'status'>): { label: string; tone: Tone } {
   if (order.status === 'pending') return { label: 'Ожидает подтверждения', tone: 'warning' };
   if (order.status === 'rejected') return { label: 'Отклонён', tone: 'danger' };
   if (order.status === 'cancelled') return { label: 'Отменён', tone: 'muted' };
-  if (order.deliveryMode === 'auto') {
-    if (order.deliveryStage === 'awaiting_login') return { label: 'Ждём вход', tone: 'warning' };
-    if (order.deliveryStage === 'delivery_failed') return { label: 'Нужна помощь', tone: 'danger' };
-    if (order.deliveryStage === 'delivered') return { label: 'Выдан', tone: 'success' };
-  }
-  return { label: 'Завершён', tone: 'success' };
-}
-
-export function buyerOrderDescription(order: Pick<BuyerOrder, 'status' | 'deliveryMode' | 'deliveryStage' | 'paymentMethod'>): string {
-  if (order.status === 'pending') return 'Запрос отправлен администратору. Дождитесь подтверждения — статус обновится здесь.';
-  if (order.status === 'rejected') return 'Администратор отклонил запрос. Свяжитесь с продавцом, если нужны подробности.';
-  if (order.status === 'cancelled') return 'Вы отменили запрос. Его можно создать заново на странице товара.';
-  if (order.deliveryMode === 'manual') return 'Покупка подтверждена. Продавец выдаёт аккаунт в личном чате.';
-  if (order.deliveryStage === 'awaiting_login') return 'Аккаунт готов ко входу. Введите номер в Telegram, запросите код и нажмите «Я запросил код».';
-  if (order.deliveryStage === 'delivery_failed') return 'Автоматический вход не завершён. Администратор уже получил уведомление и поможет вручную.';
-  return 'Вы вошли в аккаунт. Сохранённый вход программы доступа удалён, товар продан.';
-}
-
-export function adminStatusBadge(order: { status: OrderStatus; deliveryMode: DeliveryMode; deliveryStage: DeliveryStage | null }): { label: string; tone: Tone } {
-  if (order.status === 'pending') return { label: 'Ожидает подтверждения', tone: 'warning' };
-  if (order.status === 'rejected') return { label: 'Отклонён', tone: 'danger' };
-  if (order.status === 'cancelled') return { label: 'Отменён', tone: 'muted' };
-  if (order.deliveryMode === 'auto') {
-    if (order.deliveryStage === 'awaiting_login') return { label: 'Ждём вход', tone: 'warning' };
-    if (order.deliveryStage === 'delivery_failed') return { label: 'Нужна помощь', tone: 'danger' };
-    if (order.deliveryStage === 'delivered') return { label: 'Выдан', tone: 'success' };
-  }
   return { label: 'Подтверждён', tone: 'success' };
 }
 
-export function accessStateBadge(state: AccessState): { label: string; tone: Tone } {
-  if (state === 'empty') return { label: ACCESS_STATE_LABELS.empty, tone: 'warning' };
-  if (state === 'ready') return { label: ACCESS_STATE_LABELS.ready, tone: 'success' };
-  if (state === 'reserved') return { label: ACCESS_STATE_LABELS.reserved, tone: 'warning' };
-  return { label: ACCESS_STATE_LABELS.sold, tone: 'muted' };
+export function buyerOrderDescription(order: Pick<BuyerOrder, 'status'>): string {
+  if (order.status === 'pending') return 'Запрос отправлен администратору. Дождитесь подтверждения — статус обновится здесь.';
+  if (order.status === 'rejected') return 'Администратор отклонил запрос. Свяжитесь с продавцом, если нужны подробности.';
+  if (order.status === 'cancelled') return 'Вы отменили запрос.';
+  return 'Покупка подтверждена. Оплата и передача аккаунта — в личном чате с администратором.';
+}
+
+export function adminStatusBadge(order: { status: OrderStatus }): { label: string; tone: Tone } {
+  if (order.status === 'pending') return { label: 'Ожидает подтверждения', tone: 'warning' };
+  if (order.status === 'rejected') return { label: 'Отклонён', tone: 'danger' };
+  if (order.status === 'cancelled') return { label: 'Отменён', tone: 'muted' };
+  return { label: 'Подтверждён', tone: 'success' };
 }
 
 export function initials(firstName: string | null, lastName: string | null, fallback = 'П'): string {
@@ -171,11 +142,6 @@ export function initials(firstName: string | null, lastName: string | null, fall
 export function buyerName(buyer: { username?: string | null; firstName?: string | null; lastName?: string | null }): string {
   const name = [buyer.firstName, buyer.lastName].filter(Boolean).join(' ').trim();
   return name || (buyer.username ? `@${buyer.username}` : 'Покупатель');
-}
-
-export function normalizePhoneInput(value: string): string {
-  const digits = value.replace(/[^\d+]/g, '');
-  return digits.startsWith('+') ? `+${digits.slice(1).replace(/\+/g, '')}` : digits.replace(/\+/g, '');
 }
 
 /** Сжимает изображение на клиенте до 1600px по длинной стороне и кодирует в JPEG. */

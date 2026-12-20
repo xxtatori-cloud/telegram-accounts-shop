@@ -12,8 +12,6 @@ export const ADMIN2 = 8416457688;
 export const BUYER1 = 700000001;
 export const BUYER2 = 700000002;
 export const BUYER3 = 700000003;
-export const INTERNAL_KEY = 'test-internal-key-0123456789';
-export const SESSION_KEY = 'test-session-key-0123456789abcdef';
 
 export interface TestEnv {
   built: BuiltApp;
@@ -31,14 +29,9 @@ export async function createTestEnv(overrides: Partial<AppConfig> = {}): Promise
     UPLOAD_DIR: path.join(tmpDir, 'uploads'),
     WEBAPP_URL: 'https://shop.example.test/app',
     SELLER_USERNAME: 'seller_test',
-    SESSION_KEY,
-    INTERNAL_API_KEY: INTERNAL_KEY,
-    SESSION_SECRET: 'test-secret',
     BOT_DISABLED: 'true',
     ALLOW_DEV_AUTH: 'true',
     NODE_ENV: 'test',
-    TG_API_ID: '12345',
-    TG_API_HASH: 'test-hash',
     REVIEW_CHANNEL: '@otz_boley',
     REVIEW_CHANNEL_ID: '',
   });
@@ -146,23 +139,39 @@ export function manualProduct(overrides: Record<string, unknown> = {}): Record<s
     accountType: 'new',
     country: 'Россия',
     regYear: 2025,
-    deliveryMode: 'manual',
-    loginPhone: null,
     ...overrides,
   };
 }
 
-export function autoProduct(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return manualProduct({
-    title: 'Аккаунт Авто Новорег',
-    priceRub: 990,
-    priceStars: 450,
-    stock: 1,
-    deliveryMode: 'auto',
-    loginPhone: '+79990000001',
-    ...overrides,
-  });
+/** Создаёт заказ напрямую в базе (покупка в интерфейсе заказы больше не создаёт). */
+export function insertOrder(
+  env: TestEnv,
+  opts: { userId: number; productId: number; paymentMethod?: 'card' | 'stars'; status?: 'pending' | 'confirmed' | 'rejected' | 'cancelled' },
+): number {
+  const product = env.built.ctx.products.requireRow(opts.productId);
+  const now = new Date().toISOString();
+  env.built.ctx.db.run(
+    'INSERT OR IGNORE INTO users (telegram_id, username, first_name, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)',
+    [opts.userId, `user_${opts.userId}`, 'Тест', now, now],
+  );
+  const res = env.built.ctx.db.run(
+    `INSERT INTO orders (
+      user_id, product_id, product_title_snapshot, price_rub_snapshot, price_stars_snapshot, payment_method,
+      status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      opts.userId,
+      opts.productId,
+      product.title,
+      product.price_rub,
+      product.price_stars,
+      opts.paymentMethod ?? 'card',
+      opts.status ?? 'pending',
+      now,
+      now,
+    ],
+  );
+  return res.lastInsertRowid;
 }
 
 export const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
-export const ZIP_BYTES = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00]);

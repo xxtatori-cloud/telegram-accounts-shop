@@ -14,8 +14,6 @@ async function main(): Promise<void> {
   log.info('Сервер API и Mini App запущен', { port: config.port, database: config.databasePath });
   log.info('Проверка здоровья: /healthz');
 
-  built.startBackground();
-
   try {
     await built.ctx.messenger.start();
   } catch (err) {

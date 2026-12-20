@@ -1,172 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import { BottomSheet, CoverImage, ErrorState, InfoNote, Spinner } from '../components/ui';
+import { CoverImage, ErrorState, InfoNote } from '../components/ui';
 import { useApp } from '../context';
 import { Icon } from '../icons';
 import { copyToClipboard, haptic, openSellerChat } from '../telegram';
-import type { AdminProduct, PaymentMethod, Product } from '../types';
-import { PAYMENT_LABELS, formatNumber, formatRub } from '../utils';
-
-interface PurchaseResult {
-  orderId: number;
-  contactUrl: string;
-  messageText: string;
-  existing: boolean;
-}
-
-function PurchaseSheet({
-  product,
-  open,
-  onClose,
-  onGoPurchases,
-}: {
-  product: Product;
-  open: boolean;
-  onClose: () => void;
-  onGoPurchases: () => void;
-}) {
-  const { toast } = useApp();
-  const firstMethod: PaymentMethod = product.paymentMethods.includes('card') ? 'card' : 'stars';
-  const [method, setMethod] = useState<PaymentMethod>(firstMethod);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<PurchaseResult | null>(null);
-  const [chatNote, setChatNote] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setMethod(product.paymentMethods.includes('card') ? 'card' : 'stars');
-      setSubmitting(false);
-      setError(null);
-      setResult(null);
-      setChatNote(null);
-    }
-  }, [open, product.id, product.paymentMethods]);
-
-  const preview = product.purchasePreviews[method] ?? '';
-
-  const openChat = async (res: PurchaseResult) => {
-    const opened = openSellerChat(res.contactUrl, res.messageText);
-    if (!opened) {
-      const copied = await copyToClipboard(res.messageText);
-      setChatNote(
-        copied
-          ? 'Чат не открылся автоматически. Текст сообщения скопирован — вставьте его в чат с продавцом.'
-          : 'Чат не открылся автоматически. Нажмите кнопку ещё раз или напишите продавцу вручную.',
-      );
-      toast(copied ? 'Текст сообщения скопирован' : 'Не удалось открыть чат. Попробуйте ещё раз.', copied ? 'info' : 'error');
-    } else {
-      setChatNote(null);
-    }
-  };
-
-  const submit = async () => {
-    if (submitting) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const res = await api.post<PurchaseResult>(`/api/products/${product.id}/purchase-intent`, { paymentMethod: method });
-      setResult(res);
-      haptic('success');
-      await openChat(res);
-    } catch (err) {
-      haptic('error');
-      setError(err instanceof Error ? err.message : 'Не удалось создать запрос. Попробуйте ещё раз.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <BottomSheet open={open} onClose={onClose} title={result ? undefined : 'Способ оплаты'}>
-      {!result ? (
-        <div className="purchase-sheet">
-          <div className="pay-options" role="radiogroup" aria-label="Способ оплаты">
-            {product.paymentMethods.map((m) => {
-              const active = method === m;
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  className={`pay-option ${active ? 'is-active' : ''}`}
-                  onClick={() => {
-                    haptic('select');
-                    setMethod(m);
-                    setError(null);
-                  }}
-                >
-                  <span className="pay-option__icon">
-                    <Icon name={m === 'card' ? 'card' : 'star'} size={22} />
-                  </span>
-                  <span className="pay-option__text">
-                    <strong>{PAYMENT_LABELS[m]}</strong>
-                    <small>{m === 'card' ? 'Перевод по реквизитам в чате с продавцом' : 'Оплата звёздами в чате с продавцом'}</small>
-                  </span>
-                  <span className="pay-option__price">
-                    {m === 'card' ? formatRub(product.priceRub) : `${formatNumber(product.priceStars ?? 0)} Stars`}
-                  </span>
-                  <span className="radio-dot" aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="preview-block">
-            <p className="preview-block__label">Сообщение продавцу</p>
-            <p className="preview-block__text">{preview}</p>
-          </div>
-
-          {error ? (
-            <div className="form-error" role="alert">
-              <Icon name="alert" size={18} />
-              <span>{error}</span>
-            </div>
-          ) : null}
-
-          <button type="button" className="btn btn-primary btn-block" disabled={submitting || !preview} onClick={() => void submit()}>
-            {submitting ? <Spinner size={20} /> : <Icon name="send" size={19} />}
-            {submitting ? 'Создаём запрос…' : 'Перейти к администратору'}
-          </button>
-          <p className="sheet-footnote">
-            Нажимая кнопку, вы создаёте запрос на покупку. Откроется чат с продавцом с готовым сообщением. Оплата проходит в чате, без
-            автоматических списаний.
-          </p>
-        </div>
-      ) : (
-        <div className="purchase-success">
-          <div className="success-mark">
-            <Icon name="check" size={30} strokeWidth={2.2} />
-          </div>
-          <h2>Запрос отправлен администратору</h2>
-          <p className="purchase-success__text">
-            Заказ №{result.orderId} создан и виден в разделе «Покупки». Администратор получил уведомление в боте.
-          </p>
-          {chatNote ? <InfoNote tone="warning" icon="info">{chatNote}</InfoNote> : null}
-          <button type="button" className="btn btn-primary btn-block" onClick={() => void openChat(result)}>
-            <Icon name="send" size={19} /> Открыть чат с продавцом
-          </button>
-          <button type="button" className="btn btn-secondary btn-block" onClick={onGoPurchases}>
-            <Icon name="bag" size={19} /> Перейти в покупки
-          </button>
-          <button type="button" className="btn btn-ghost btn-block" onClick={onClose}>
-            Остаться на странице
-          </button>
-        </div>
-      )}
-    </BottomSheet>
-  );
-}
+import type { AdminProduct, Product } from '../types';
+import { formatNumber, formatRub, purchaseMessage } from '../utils';
 
 export function ProductScreen({ productId }: { productId: number }) {
-  const { back, push, setTab, toast, isAdmin } = useApp();
+  const { back, push, toast, isAdmin, shop } = useApp();
   const [product, setProduct] = useState<Product | AdminProduct | null>(null);
   const [favorite, setFavorite] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -248,6 +95,25 @@ export function ProductScreen({ productId }: { productId: number }) {
   }
 
   const buyBlocked = !product.isPublic;
+  const messageText = product.purchaseMessage || purchaseMessage(product);
+  const sellerUrl = shop.sellerContactUrl;
+
+  const buy = async () => {
+    haptic('medium');
+    if (!sellerUrl) {
+      haptic('error');
+      toast('Администратор ещё не указал контакт. Написать продавцу пока нельзя.', 'error');
+      return;
+    }
+    const opened = openSellerChat(sellerUrl, messageText);
+    if (!opened) {
+      const copied = await copyToClipboard(messageText);
+      toast(
+        copied ? 'Чат не открылся автоматически. Текст сообщения скопирован.' : 'Не удалось открыть чат с администратором. Попробуйте ещё раз.',
+        copied ? 'info' : 'error',
+      );
+    }
+  };
 
   return (
     <div className="page product-page screen">
@@ -345,10 +211,6 @@ export function ProductScreen({ productId }: { productId: number }) {
               <dt>Спам-блок</dt>
               <dd className={product.hasSpamBlock ? 'spec-warn' : 'spec-good'}>{product.hasSpamBlock ? 'Есть' : 'Нет'}</dd>
             </div>
-            <div>
-              <dt>Выдача</dt>
-              <dd>{product.deliveryMode === 'auto' ? 'Автоматически: номер и код' : 'Вручную: QR-код или TData'}</dd>
-            </div>
           </dl>
         </section>
 
@@ -357,7 +219,7 @@ export function ProductScreen({ productId }: { productId: number }) {
             <span className={`dot ${buyBlocked ? 'dot--muted' : 'dot--ok'}`} />
             {buyBlocked ? 'Нет в наличии' : `В наличии: ${formatNumber(product.stock)}`}
           </span>
-          {!buyBlocked ? <span className="stock-row__hint">Оплата в чате с администратором</span> : null}
+          {!buyBlocked ? <span className="stock-row__hint">Покупка в чате с администратором</span> : null}
         </div>
 
         {buyBlocked ? (
@@ -365,16 +227,25 @@ export function ProductScreen({ productId }: { productId: number }) {
             Нет в наличии
           </button>
         ) : (
-          <button
-            type="button"
-            className="btn btn-primary btn-block btn-lg"
-            onClick={() => {
-              haptic('medium');
-              setSheetOpen(true);
-            }}
-          >
-            Перейти к покупке
-          </button>
+          <>
+            {sellerUrl ? (
+              <div className="preview-block">
+                <p className="preview-block__label">Сообщение администратору</p>
+                <p className="preview-block__text">{messageText}</p>
+              </div>
+            ) : (
+              <InfoNote tone="warning" icon="alert">
+                Администратор ещё не указал контакт. Покупка станет доступна после настройки.
+              </InfoNote>
+            )}
+            <button type="button" className="btn btn-primary btn-block btn-lg" onClick={() => void buy()}>
+              Купить
+            </button>
+            <p className="sheet-footnote">
+              Нажимая «Купить», вы откроете личный чат с администратором. Готовое сообщение о товаре подставится в поле ввода. Оплата
+              проходит в чате, без автоматических списаний.
+            </p>
+          </>
         )}
 
         {product.isPublic ? (
@@ -390,21 +261,9 @@ export function ProductScreen({ productId }: { productId: number }) {
         ) : null}
 
         <button type="button" className="link-btn product-help-link" onClick={() => push({ name: 'help' })}>
-          <Icon name="help" size={17} /> Как проходит покупка и выдача
+          <Icon name="help" size={17} /> Как проходит покупка
         </button>
       </div>
-
-      {product.isPublic ? (
-        <PurchaseSheet
-          product={product}
-          open={sheetOpen}
-          onClose={() => setSheetOpen(false)}
-          onGoPurchases={() => {
-            setSheetOpen(false);
-            setTab('purchases');
-          }}
-        />
-      ) : null}
     </div>
   );
 }

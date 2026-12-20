@@ -164,9 +164,6 @@ export function ReviewScreen({ orderId }: { orderId: number }) {
     else if (order.status === 'pending') reason = 'Отзыв можно оставить только после подтверждения покупки.';
     else if (order.status === 'rejected') reason = 'По отклонённому заказу отзыв оставить нельзя.';
     else if (order.status === 'cancelled') reason = 'По отменённому заказу отзыв оставить нельзя.';
-    else if (order.deliveryMode === 'auto' && order.deliveryStage !== 'delivered') {
-      reason = 'Отзыв можно оставить после завершения автоматической выдачи — когда вы войдёте в аккаунт.';
-    }
     return (
       <div className="page page--nested screen">
         <ScreenHeader title="Отзыв о покупке" onBack={back} />

@@ -6,25 +6,12 @@ export const DEFAULT_ADMIN_IDS = ['8666562783', '8416457688'] as const;
 export const PAYMENT_METHODS = ['stars', 'card'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
-export const DELIVERY_MODES = ['auto', 'manual'] as const;
-export type DeliveryMode = (typeof DELIVERY_MODES)[number];
-
-export const ACCESS_STATES = ['empty', 'ready', 'reserved', 'sold'] as const;
-export type AccessState = (typeof ACCESS_STATES)[number];
-
 export const ORDER_STATUSES = ['pending', 'confirmed', 'rejected', 'cancelled'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
-
-export const DELIVERY_STAGES = ['awaiting_login', 'delivered', 'delivery_failed'] as const;
-export type DeliveryStage = (typeof DELIVERY_STAGES)[number];
 
 export const REVIEW_CHANNEL_DEFAULT = '@otz_boley';
 export const REVIEW_CHANNEL_URL = 'https://t.me/otz_boley';
 
-export const MAX_PENDING_ORDERS = 3;
-export const MAX_CODE_REQUESTS = 5;
-export const CODE_RESEND_COOLDOWN_SECONDS = 20;
-export const DELIVERY_TIMEOUT_MINUTES = 30;
 export const VIEW_DEDUP_MINUTES = 30;
 
 export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
@@ -36,25 +23,15 @@ export function currentYear(): number {
   return new Date().getFullYear();
 }
 
-/** +79991234567 или 79991234567 -> +79991234567 */
-export function normalizePhone(raw: string): string {
-  const digits = raw.replace(/[\s\-()]/g, '').replace(/^\+/, '');
-  return `+${digits}`;
-}
-
-const phoneRegex = /^\+?7\d{10}$/;
 const cardRegex = /^\d{16}$/;
 
 export function normalizeCard(raw: string): string {
   return raw.replace(/\D/g, '');
 }
 
-export const PHONE_ERROR = 'Укажите номер в формате +79991234567 или 79991234567.';
-export const PHONE_REQUIRED_ERROR = 'Для автоматической выдачи укажите номер аккаунта.';
 export const CARD_REQUIRED_ERROR = 'Для оплаты банковской картой укажите номер карты из 16 цифр.';
 export const IMAGE_REQUIRED_ERROR = 'Добавьте фото товара.';
 export const PAYMENT_REQUIRED_ERROR = 'Выберите хотя бы один способ оплаты.';
-export const AUTO_STOCK_ERROR = 'Для автоматической выдачи доступно не больше 1 шт.: один товар — один номер аккаунта.';
 
 const emptyToNull = (v: unknown) => (v === '' || v === undefined ? null : v);
 
@@ -95,9 +72,6 @@ export const productInputSchema = z
       .int('Год регистрации должен быть целым числом.')
       .min(2000, 'Год регистрации должен быть от 2000 до текущего года.')
       .refine((v) => v <= currentYear(), 'Год регистрации должен быть от 2000 до текущего года.'),
-    deliveryMode: z.enum(DELIVERY_MODES, { errorMap: () => ({ message: 'Выберите способ выдачи.' }) }),
-    loginPhone: z.preprocess(emptyToNull, z.string().nullable()).optional().default(null),
-    manualAttachmentPath: z.preprocess(emptyToNull, z.string().nullable()).optional().default(null),
   })
   .superRefine((data, ctx) => {
     const hasCard = data.paymentMethods.includes('card');
@@ -114,18 +88,6 @@ export const productInputSchema = z
     }
     if (hasStars && (data.priceStars === null || data.priceStars === undefined)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['priceStars'], message: 'Для оплаты Telegram Stars укажите цену в звёздах.' });
-    }
-    if (data.deliveryMode === 'auto') {
-      if (!data.loginPhone) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['loginPhone'], message: PHONE_REQUIRED_ERROR });
-      } else if (!phoneRegex.test(data.loginPhone.replace(/[\s\-()]/g, ''))) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['loginPhone'], message: PHONE_ERROR });
-      }
-      if (data.stock > 1) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['stock'], message: AUTO_STOCK_ERROR });
-      }
-    } else if (data.loginPhone && !/^\+?\d{7,15}$/.test(data.loginPhone.replace(/[\s\-()]/g, ''))) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['loginPhone'], message: 'Укажите номер в международном формате, например +79991234567.' });
     }
   });
 
@@ -150,9 +112,6 @@ export const productPatchSchema = z.object({
   accountType: z.enum(['new', 'old']).optional(),
   country: z.string().trim().min(1, 'Укажите страну регистрации.').max(60, 'Название страны слишком длинное.').optional(),
   regYear: z.coerce.number().int('Год регистрации должен быть целым числом.').min(2000, 'Год регистрации должен быть от 2000 до текущего года.').max(2100, 'Год регистрации указан неверно.').optional(),
-  deliveryMode: z.enum(DELIVERY_MODES).optional(),
-  loginPhone: z.preprocess(emptyToNull, z.string().nullable()).optional(),
-  manualAttachmentPath: z.preprocess(emptyToNull, z.string().nullable()).optional(),
 });
 
 export type ProductPatch = z.infer<typeof productPatchSchema>;
@@ -183,10 +142,6 @@ export const reviewInputSchema = z.object({
 });
 
 export type ReviewInput = z.infer<typeof reviewInputSchema>;
-
-export const purchaseIntentSchema = z.object({
-  paymentMethod: z.enum(PAYMENT_METHODS, { errorMap: () => ({ message: 'Выберите способ оплаты.' }) }),
-});
 
 export const contactSchema = z
   .string()
@@ -250,14 +205,9 @@ export function purchasePriceText(
   return `${prices.priceRub ?? 0} ${RUBLE_WORD(prices.priceRub ?? 0)}`;
 }
 
-/** Единый шаблон сообщения продавцу. Формируется только на сервере. */
-export function buildPurchaseMessage(
-  title: string,
-  method: PaymentMethod,
-  prices: { priceRub: number | null; priceStars: number | null },
-): string {
-  const methodText = method === 'card' ? 'банковская карта' : 'Telegram Stars';
-  return `Привет! Я хочу приобрести аккаунт ${title} за ${purchasePriceText(method, prices)}. Способ оплаты: ${methodText}.`;
+/** Готовый текст сообщения администратору о покупке конкретного товара. */
+export function buildPurchaseMessage(title: string, productId: number, priceText: string): string {
+  return `Привет! Хочу купить: ${title} (товар №${productId}) за ${priceText}.`;
 }
 
 /** Стоимость для уведомления администратору. Для Stars — звёзды и рублёвый эквивалент, если он есть. */

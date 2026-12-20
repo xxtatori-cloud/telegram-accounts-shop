@@ -56,7 +56,6 @@ const settingsPatchSchema = z.object({
 
 const uploadMax = {
   photo: 5 * 1024 * 1024,
-  manual: 20 * 1024 * 1024,
   multipartLimit: 25 * 1024 * 1024,
 };
 
@@ -66,13 +65,6 @@ function detectImage(buf: Buffer): 'jpg' | 'png' | 'webp' | 'gif' | null {
   if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'webp';
   if (buf.length >= 6 && ['GIF87a', 'GIF89a'].includes(buf.toString('ascii', 0, 6))) return 'gif';
   return null;
-}
-
-function isZip(buf: Buffer): boolean {
-  if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) return false;
-  const a = buf[2]!;
-  const b = buf[3]!;
-  return (a === 0x03 && b === 0x04) || (a === 0x05 && b === 0x06) || (a === 0x07 && b === 0x08);
 }
 
 interface ReceivedFile {
@@ -135,37 +127,6 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
     const name = `${crypto.randomUUID()}.${ext}`;
     await fs.promises.writeFile(path.join(dir, name), file.buffer);
     return { path: `products/${name}`, url: `/uploads/products/${name}` };
-  });
-
-  app.post('/api/admin/uploads/manual', admin, async (req) => {
-    const file = await receiveFile(req);
-    if (file.buffer.length > uploadMax.manual) {
-      throw new AppError(413, 'FILE_TOO_LARGE', 'Файл для ручной выдачи больше 20 МБ.');
-    }
-    const imageExt = detectImage(file.buffer);
-    const zip = isZip(file.buffer);
-    let ext: string;
-    let kind: 'image' | 'archive';
-    if (imageExt) {
-      ext = imageExt === 'jpg' ? 'jpg' : imageExt;
-      kind = 'image';
-    } else if (zip) {
-      ext = 'zip';
-      kind = 'archive';
-    } else {
-      throw new AppError(415, 'UNSUPPORTED_MANUAL_FILE', 'Приложите изображение (PNG, JPEG, WebP) или ZIP-архив TData.');
-    }
-    const dir = path.join(ctx.config.uploadDir, 'manual');
-    await fs.promises.mkdir(dir, { recursive: true });
-    const name = `${crypto.randomUUID()}.${ext}`;
-    await fs.promises.writeFile(path.join(dir, name), file.buffer);
-    return {
-      path: `manual/${name}`,
-      url: `/uploads/manual/${name}`,
-      name: path.basename(file.filename).slice(0, 120),
-      kind,
-      size: file.buffer.length,
-    };
   });
 
   // ---------- Товары ----------
@@ -240,26 +201,6 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
     return { product: ctx.products.toAdmin(row) };
   });
 
-  // ---------- Привязка входа (программа доступа) ----------
-  app.post('/api/admin/products/:id/access/start', admin, async (req) => {
-    const id = parseId((req.params as { id?: string }).id, 'Товар');
-    const result = ctx.access.startBind(id);
-    return { jobId: result.jobId, product: ctx.products.toAdmin(ctx.products.requireRow(id)) };
-  });
-
-  app.post('/api/admin/products/:id/access/confirm', admin, async (req) => {
-    const id = parseId((req.params as { id?: string }).id, 'Товар');
-    const body = parseBody(
-      z.object({
-        code: z.union([z.string(), z.number()], { invalid_type_error: 'Введите код из Telegram.' }),
-        cloudPassword: z.string().max(256, 'Облачный пароль слишком длинный.').nullable().optional(),
-      }),
-      req.body,
-    );
-    const result = ctx.access.confirmBind(id, { code: String(body.code), cloudPassword: body.cloudPassword ?? null });
-    return { jobId: result.jobId, product: ctx.products.toAdmin(ctx.products.requireRow(id)) };
-  });
-
   // ---------- Заказы ----------
   app.get('/api/admin/orders/export.csv', admin, async (req, reply) => {
     const q = (req.query ?? {}) as Record<string, unknown>;
@@ -280,7 +221,6 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
       'Цена Stars',
       'Способ оплаты',
       'Статус',
-      'Этап выдачи',
       'Подтвердил ID',
       'Подтверждён',
       'Отзыв оставлен',
@@ -301,7 +241,6 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
           o.priceStars ?? '',
           PAYMENT_LABELS[o.paymentMethod],
           o.status,
-          o.deliveryStage ?? '',
           o.confirmedBy ?? '',
           o.confirmedAt ?? '',
           o.reviewLeft ? 'да' : 'нет',
@@ -358,18 +297,6 @@ export async function registerAdminRoutes(app: FastifyInstance, ctx: AppContext)
     const id = parseId((req.params as { id?: string }).id, 'Заказ');
     const body = parseBody(z.object({ note: z.string().max(1000, 'Заметка слишком длинная.').nullable().optional() }), req.body);
     await ctx.orders.setNote(id, body.note ?? null);
-    return { order: ctx.orders.getAdminOrder(id) };
-  });
-
-  app.post('/api/admin/orders/:id/resend-number', admin, async (req) => {
-    const id = parseId((req.params as { id?: string }).id, 'Заказ');
-    await ctx.orders.resendNumber(id, req.tgUser!.id);
-    return { order: ctx.orders.getAdminOrder(id) };
-  });
-
-  app.post('/api/admin/orders/:id/manual-deliver', admin, async (req) => {
-    const id = parseId((req.params as { id?: string }).id, 'Заказ');
-    await ctx.orders.manualDeliverOrder(id, req.tgUser!.id);
     return { order: ctx.orders.getAdminOrder(id) };
   });
 

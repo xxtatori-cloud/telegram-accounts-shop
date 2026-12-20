@@ -10,9 +10,7 @@ import { AppError, errorMessage } from './errors.js';
 import { log } from './logger.js';
 import { Messenger } from './messenger.js';
 import { registerAdminRoutes } from './routes/admin.js';
-import { registerInternalRoutes } from './routes/internal.js';
 import { registerPublicRoutes } from './routes/public.js';
-import { AccessService } from './services/access.js';
 import { OrderService } from './services/orders.js';
 import { ProductService } from './services/products.js';
 import { ReviewService } from './services/reviews.js';
@@ -23,7 +21,6 @@ import { SettingsService } from './settings.js';
 export interface BuiltApp {
   app: FastifyInstance;
   ctx: AppContext;
-  startBackground: () => void;
   close: () => Promise<void>;
 }
 
@@ -36,7 +33,6 @@ export async function buildApp(config: AppConfig): Promise<BuiltApp> {
   const messenger = new Messenger(db, config, settings);
   const products = new ProductService(db, config, settings);
   const orders = new OrderService(db, config, settings, products, messenger);
-  const access = new AccessService(db, config, settings, products, orders, messenger);
   const reviews = new ReviewService(db, config, settings, messenger);
   const stats = new StatsService(db);
 
@@ -46,7 +42,6 @@ export async function buildApp(config: AppConfig): Promise<BuiltApp> {
     settings,
     products,
     orders,
-    access,
     reviews,
     stats,
     messenger,
@@ -82,18 +77,10 @@ export async function buildApp(config: AppConfig): Promise<BuiltApp> {
 
   await registerPublicRoutes(app, ctx);
   await registerAdminRoutes(app, ctx);
-  await registerInternalRoutes(app, ctx);
 
   app.setNotFoundHandler((req, reply) => {
     const url = req.url.split('?')[0] ?? '';
-    if (
-      req.method === 'GET' &&
-      url !== '/api' &&
-      !url.startsWith('/api/') &&
-      !url.startsWith('/uploads/') &&
-      !url.startsWith('/internal/') &&
-      url !== '/internal'
-    ) {
+    if (req.method === 'GET' && url !== '/api' && !url.startsWith('/api/') && !url.startsWith('/uploads/')) {
       const indexPath = path.join(config.publicDir, 'index.html');
       if (fs.existsSync(indexPath)) {
         return reply.header('Cache-Control', 'no-cache').type('text/html; charset=utf-8').send(fs.createReadStream(indexPath));
@@ -120,34 +107,7 @@ export async function buildApp(config: AppConfig): Promise<BuiltApp> {
     return reply.code(500).send({ error: 'Внутренняя ошибка сервера. Попробуйте позже.', code: 'INTERNAL_ERROR' });
   });
 
-  let timer: NodeJS.Timeout | null = null;
-  let ticking = false;
-
-  const startBackground = (): void => {
-    if (timer) return;
-    const runTick = async (): Promise<void> => {
-      if (ticking) return;
-      ticking = true;
-      try {
-        const result = await access.tick();
-        if (result.timedOut > 0 || result.codesDelivered > 0) {
-          log.info('Фоновая задача выдачи выполнена', result);
-        }
-      } catch (err) {
-        log.error('Ошибка фоновой задачи выдачи', { error: errorMessage(err) });
-      } finally {
-        ticking = false;
-      }
-    };
-    timer = setInterval(() => void runTick(), 4000);
-    setTimeout(() => void runTick(), 1500).unref();
-  };
-
   const close = async (): Promise<void> => {
-    if (timer) {
-      clearInterval(timer);
-      timer = null;
-    }
     try {
       await app.close();
     } catch {
@@ -161,5 +121,5 @@ export async function buildApp(config: AppConfig): Promise<BuiltApp> {
     }
   };
 
-  return { app, ctx, startBackground, close };
+  return { app, ctx, close };
 }

@@ -1,11 +1,6 @@
 export type PaymentMethod = 'stars' | 'card';
-export type DeliveryMode = 'auto' | 'manual';
-export type AccessState = 'empty' | 'ready' | 'reserved' | 'sold';
 export type OrderStatus = 'pending' | 'confirmed' | 'rejected' | 'cancelled';
-export type DeliveryStage = 'awaiting_login' | 'delivered' | 'delivery_failed';
 export type AccountType = 'new' | 'old';
-export type AccessJobType = 'bind_request' | 'bind_confirm';
-export type AccessJobStatus = 'pending' | 'processing' | 'done' | 'error';
 
 export interface TelegramUser {
   telegramId: number;
@@ -39,11 +34,6 @@ export interface Shop {
   supportContactUrl: string | null;
 }
 
-export interface PurchasePreviews {
-  card?: string;
-  stars?: string;
-}
-
 export interface Product {
   id: number;
   title: string;
@@ -63,33 +53,17 @@ export interface Product {
   accountType: AccountType;
   country: string;
   regYear: number;
-  deliveryMode: DeliveryMode;
   viewsCount: number;
   salesCount: number;
   createdAt: string;
-  purchasePreviews: PurchasePreviews;
-}
-
-export interface AccessJob {
-  id: number;
-  type: AccessJobType;
-  status: AccessJobStatus;
-  error: string | null;
-  createdAt: string;
-  updatedAt: string;
+  purchaseMessage: string;
 }
 
 export interface AdminProduct extends Product {
   cardNumber: string | null;
-  loginPhone: string | null;
-  manualAttachmentPath: string | null;
-  manualAttachmentUrl: string | null;
-  accessState: AccessState;
   createdBy: number;
   updatedAt: string;
   deletedAt: string | null;
-  hasSession: boolean;
-  accessJob: AccessJob | null;
 }
 
 export interface ProductSale {
@@ -122,27 +96,16 @@ export interface BuyerOrder {
   priceStars: number | null;
   paymentMethod: PaymentMethod;
   status: OrderStatus;
-  deliveryStage: DeliveryStage | null;
-  deliveryMode: DeliveryMode;
   createdAt: string;
   updatedAt: string;
   confirmedAt: string | null;
   reviewLeft: boolean;
   reviewId: number | null;
-  codeRequestsCount: number;
-  remainingCodeRequests: number;
-  canRequestCode: boolean;
-  codeRequestPending: boolean;
-  cooldownSeconds: number;
   canCancel: boolean;
   canReview: boolean;
   canWriteAdmin: boolean;
   contactUrl: string | null;
   messageText: string;
-  loginPhone: string | null;
-  lastCode: string | null;
-  cloudPassword: string | null;
-  deliveryDeadlineAt: string | null;
 }
 
 export interface AdminOrder {
@@ -160,15 +123,11 @@ export interface AdminOrder {
   productTitle: string;
   productImageUrl: string | null;
   productCurrentTitle: string | null;
-  productDeliveryMode: DeliveryMode;
-  productAccessState: AccessState;
   productIsDeleted: boolean;
-  deliveryMode: DeliveryMode;
   priceRub: number | null;
   priceStars: number | null;
   paymentMethod: PaymentMethod;
   status: OrderStatus;
-  deliveryStage: DeliveryStage | null;
   createdAt: string;
   updatedAt: string;
   confirmedAt: string | null;
@@ -178,16 +137,8 @@ export interface AdminOrder {
   reviewLeft: boolean;
   reviewId: number | null;
   note: string | null;
-  codeRequestsCount: number;
-  codeRequestPending: boolean;
-  deliveryDeadlineAt: string | null;
-  hasSession: boolean;
   canConfirm: boolean;
   canReject: boolean;
-  canResendNumber: boolean;
-  canManualDeliver: boolean;
-  lastCode: string | null;
-  cloudPassword: string | null;
   writeBuyerUrl: string;
   messageText: string;
   contactUrl: string | null;

@@ -37,9 +37,7 @@ export function useBuyerOrders() {
     void load('silent');
   });
 
-  const hasLiveOrders = orders.some(
-    (o) => o.status === 'pending' || (o.status === 'confirmed' && o.deliveryMode === 'auto' && o.deliveryStage === 'awaiting_login'),
-  );
+  const hasLiveOrders = orders.some((o) => o.status === 'pending');
 
   useEffect(() => {
     if (!hasLiveOrders) return;

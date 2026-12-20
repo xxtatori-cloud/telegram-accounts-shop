@@ -31,8 +31,8 @@ function demoSeeds(currentYear: number): DemoSeed[] {
       input: {
         title: 'Аккаунт Россия · Новорег',
         description:
-          'Свежий аккаунт Telegram, зарегистрирован на российский номер.\nПодходит для личного использования и работы.\nВыдача автоматическая: после подтверждения покупки бот пришлёт номер, вы запросите код в Telegram и получите его в чате с ботом.',
-        extraInfo: 'Первый вход выполняется по коду из Telegram. Если у аккаунта есть облачный пароль, он придёт вместе с кодом.',
+          'Свежий аккаунт Telegram, зарегистрирован на российский номер.\nПодходит для личного использования и работы.\nНажмите «Купить» — откроется чат с продавцом, где можно обсудить покупку.',
+        extraInfo: 'Продавец ответит в личном чате и подскажет дальнейшие шаги.',
         priceRub: 149,
         priceStars: 75,
         paymentMethods: ['card', 'stars'],
@@ -45,8 +45,6 @@ function demoSeeds(currentYear: number): DemoSeed[] {
         accountType: 'new',
         country: 'Россия',
         regYear: currentYear,
-        deliveryMode: 'auto',
-        loginPhone: '+79990000001',
       },
     },
     {
@@ -56,8 +54,8 @@ function demoSeeds(currentYear: number): DemoSeed[] {
       input: {
         title: 'Аккаунт Россия · Premium',
         description:
-          'Аккаунт с активной подпиской Telegram Premium и чистой историей.\nЗарегистрирован более 3 лет назад, без спам-блока.\nВыдача вручную: продавец передаст данные для входа или QR-код в личном чате после подтверждения оплаты.',
-        extraInfo: 'Ручная выдача — QR-код или архив TData по договорённости в чате с продавцом.',
+          'Аккаунт с активной подпиской Telegram Premium и чистой историей.\nЗарегистрирован более 3 лет назад, без спам-блока.\nПокупка проходит в личном чате с продавцом.',
+        extraInfo: 'Оплата и передача аккаунта обсуждаются в чате с продавцом.',
         priceRub: 349,
         priceStars: 175,
         paymentMethods: ['card', 'stars'],
@@ -70,8 +68,6 @@ function demoSeeds(currentYear: number): DemoSeed[] {
         accountType: 'old',
         country: 'Россия',
         regYear: currentYear - 3,
-        deliveryMode: 'manual',
-        loginPhone: null,
       },
     },
     {
@@ -81,8 +77,8 @@ function demoSeeds(currentYear: number): DemoSeed[] {
       input: {
         title: 'Аккаунт Украина · Старорег',
         description:
-          'Проверенный аккаунт 2022 года без спам-блока.\nРучная выдача: QR-код для быстрого входа или архив TData.\nПосле подтверждения заказа продавец напишет в личном чате и передаст данные.',
-        extraInfo: 'Оплата банковской картой. Реквизиты и инструкцию продавец пришлёт в чат.',
+          'Проверенный аккаунт 2022 года без спам-блока.\nНажмите «Купить», чтобы открыть чат с продавцом и получить готовое сообщение о товаре.',
+        extraInfo: 'Оплата банковской картой. Реквизиты продавец пришлёт в чат.',
         priceRub: 249,
         priceStars: null,
         paymentMethods: ['card'],
@@ -95,8 +91,6 @@ function demoSeeds(currentYear: number): DemoSeed[] {
         accountType: 'old',
         country: 'Украина',
         regYear: currentYear - 4,
-        deliveryMode: 'manual',
-        loginPhone: null,
       },
     },
     {
@@ -106,8 +100,8 @@ function demoSeeds(currentYear: number): DemoSeed[] {
       input: {
         title: 'Аккаунт Казахстан · Новорег',
         description:
-          'Новый аккаунт Telegram, зарегистрирован на казахстанский номер (+7).\nАвтоматическая выдача: номер и код входа приходят прямо в бота.\nПосле входа сохранённый доступ удаляется, аккаунт остаётся только у вас.',
-        extraInfo: 'Требуется доступ к чату с ботом и возможность запросить код в Telegram. До 5 запросов кода на заказ.',
+          'Новый аккаунт Telegram, зарегистрирован на казахстанский номер (+7).\nПодходит для личного использования и работы.\nВсе вопросы по покупке решаются в личном чате с продавцом.',
+        extraInfo: 'Нажмите «Купить» на странице товара — откроется чат с администратором.',
         priceRub: 199,
         priceStars: 99,
         paymentMethods: ['card', 'stars'],
@@ -120,8 +114,6 @@ function demoSeeds(currentYear: number): DemoSeed[] {
         accountType: 'new',
         country: 'Казахстан',
         regYear: currentYear,
-        deliveryMode: 'auto',
-        loginPhone: '+77010000002',
       },
     },
   ];
@@ -135,7 +127,7 @@ async function main(): Promise<void> {
     const settings = new SettingsService(db, config);
     const products = new ProductService(db, config, settings);
 
-    // Контакт продавца для кнопки «Перейти к администратору»: из SELLER_USERNAME или демо-значение.
+    // Контакт продавца для кнопки «Купить»: из SELLER_USERNAME или демо-значение.
     const updates: Record<string, string> = {};
     if (!settings.get('seller_contact', '').trim()) {
       updates.seller_contact = config.sellerUsername || 'seller_test';
@@ -180,7 +172,7 @@ async function main(): Promise<void> {
         continue;
       }
       const row = products.create(parsed.data, adminId);
-      log.info('Демо-товар создан', { id: row.id, title: row.title, mode: row.delivery_mode });
+      log.info('Демо-товар создан', { id: row.id, title: row.title });
       created++;
     }
 
