@@ -1,0 +1,38 @@
+name: assemble-tests
+
+on:
+  push:
+    paths:
+      - 'parts/done.txt'
+
+permissions:
+  contents: write
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Assemble and commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in ta.00 ta.01 ta.02 ta.03 sa.00 sa.01 sa.02 sa.03 sa.04 ia.00 ia.01 ia.02 ia.03 ia.04 ia.05 done.txt; do
+            test -f "parts/$f"
+          done
+          cat parts/ta.00 parts/ta.01 parts/ta.02 parts/ta.03 > access/tests/test_access.py
+          cat parts/sa.00 parts/sa.01 parts/sa.02 parts/sa.03 parts/sa.04 > server/test/access.test.ts
+          cat parts/ia.00 parts/ia.01 parts/ia.02 parts/ia.03 parts/ia.04 parts/ia.05 > server/test/api.test.ts
+          rm -rf parts
+          rm -f .github/workflows/assemble-tests.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Assemble tests from parts'
+          for i in 1 2 3; do
+            git push origin HEAD:main && break
+            sleep 3
+            git pull --rebase origin main
+          done
