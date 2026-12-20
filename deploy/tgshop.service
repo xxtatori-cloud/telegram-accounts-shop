@@ -1,0 +1,28 @@
+# Пример systemd-юнита для запуска без Docker на сервере / VPS с systemd.
+# 1. Скопируйте проект в /opt/tgshop, выполните: chmod +x /opt/tgshop/start.sh
+# 2. Создайте файл .env в /opt/tgshop (по образцу .env.example).
+# 3. Установите юнит:
+#      sudo cp deploy/tgshop.service /etc/systemd/system/tgshop.service
+#      sudo systemctl daemon-reload
+#      sudo systemctl enable --now tgshop
+# 4. Логи: journalctl -u tgshop -f
+#
+# Пользователь tgshop должен иметь право писать в /opt/tgshop (data, server/uploads, backups).
+[Unit]
+Description=Telegram-магазин аккаунтов (API, бот, программа доступа)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tgshop
+Group=tgshop
+WorkingDirectory=/opt/tgshop
+ExecStart=/opt/tgshop/start.sh
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=multi-user.target
