@@ -1,0 +1,19 @@
+services:
+  shop:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOST: 0.0.0.0
+      DATABASE_URL: ./data/shop.db
+      UPLOAD_DIR: /app/uploads
+      INTERNAL_API_URL: http://127.0.0.1:3000
+      ALLOW_DEV_AUTH: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/uploads
+      - ./backups:/app/backups

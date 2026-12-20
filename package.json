@@ -1,0 +1,26 @@
+{
+  "name": "tg-account-shop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Telegram-магазин аккаунтов: бот, Mini App, API и программа автоматической выдачи",
+  "workspaces": [
+    "shared",
+    "server",
+    "miniapp"
+  ],
+  "scripts": {
+    "build": "npm run build -w @shop/shared && npm run build -w @shop/server && npm run build -w @shop/miniapp",
+    "build:server": "npm run build -w @shop/shared && npm run build -w @shop/server",
+    "typecheck": "npm run typecheck -w @shop/shared && npm run typecheck -w @shop/server && npm run typecheck -w @shop/miniapp",
+    "test": "npm run build -w @shop/shared && npm run test -w @shop/server",
+    "test:access": ".venv/bin/python -m unittest discover -s access/tests -p \"test_*.py\"",
+    "dev:server": "npm run build -w @shop/shared && npm run dev -w @shop/server",
+    "dev:miniapp": "npm run dev -w @shop/miniapp",
+    "seed:demo": "npm run seed:demo -w @shop/server",
+    "backup": "npm run backup -w @shop/server",
+    "start": "bash start.sh"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}
