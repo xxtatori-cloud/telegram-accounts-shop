@@ -1,0 +1,127 @@
+    const done = await api(env, admin, 'GET', `/api/admin/products/${product.id}`);
+    assert.equal(done.body.product.accessState, 'ready');
+    assert.equal(done.body.product.accessJob.status, 'done');
+    assert.equal(done.body.product.hasSession, true);
+    // Админский DTO не раскрывает зашифрованную сессию
+    assert.equal(done.body.product.session, undefined);
+    assert.equal(done.body.product.cloudPassword, undefined);
+
+    // Сессия лежит в БД зашифрованной (не открытым текстом)
+    const rawSession = env.built.ctx.db.get<{ session_enc: string }>('SELECT session_enc FROM telegram_sessions WHERE product_id = ?', [product.id]);
+    assert.ok(rawSession);
+    assert.notEqual(rawSession!.session_enc, 'session-abc');
+    assert.ok(!rawSession!.session_enc.includes('session-abc'));
+
+    // повторный запрос кода для уже привязанного входа
+    const ready = await api(env, admin, 'POST', `/api/admin/products/${product.id}/access/start`);
+    assert.equal(ready.status, 409);
+    assert.equal(ready.body.code, 'ACCESS_ALREADY_READY');
+  });
+
+  test('ошибка запроса кода и ошибка входа показываются админу, можно повторить', async () => {
+    const product = await createAuto();
+    const start1 = await api(env, admin, 'POST', `/api/admin/products/${product.id}/access/start`);
+    const job1 = await claimJob();
+    const fail1 = await completeJob(job1.jobId, { ok: false, error: 'FloodWait: Telegram просит подождать 60 секунд.' });
+    assert.equal(fail1.ok, false);
+    const detail1 = await api(env, admin, 'GET', `/api/admin/products/${product.id}`);
+    assert.equal(detail1.body.product.accessState, 'empty');
+    assert.equal(detail1.body.product.accessJob.status, 'error');
+    assert.match(detail1.body.product.accessJob.error, /FloodWait/);
+    assert.equal(detail1.body.product.accessJob.id, start1.body.jobId);
+
+    // после ошибки можно запросить код заново
+    const start2 = await api(env, admin, 'POST', `/api/admin/products/${product.id}/access/start`);
+    assert.equal(start2.status, 200);
+    const job2 = await claimJob();
+    await completeJob(job2.jobId, { ok: true, pendingSession: 'pending-2' });
+
+    // без запроса кода подтвердить нельзя (на новом товаре)
+    const fresh = await createAuto({ title: 'Свежий авто-товар', loginPhone: '+79990000002' });
+    const noRequest = await api(env, admin, 'POST', `/api/admin/products/${fresh.id}/access/confirm`, { code: '11111' });
+    assert.equal(noRequest.status, 409);
+    assert.equal(noRequest.body.code, 'ACCESS_CODE_NOT_REQUESTED');
+
+    // неверный код
+    const confirm = await api(env, admin, 'POST', `/api/admin/products/${product.id}/access/confirm`, { code: '00000' });
+    assert.equal(confirm.status, 200);
+    const job3 = await claimJob();
+    const fail2 = await completeJob(job3.jobId, { ok: false, error: 'Неверный код. Запросите новый код и попробуйте снова.' });
+    assert.equal(fail2.ok, false);
+    const detail2 = await api(env, admin, 'GET', `/api/admin/products/${product.id}`);
+    assert.equal(detail2.body.product.accessState, 'empty');
+    assert.equal(detail2.body.product.accessJob.type, 'bind_confirm');
+    assert.equal(detail2.body.product.accessJob.status, 'error');
+    assert.match(detail2.body.product.accessJob.error, /Неверный код/);
+    // можно сразу повторить ввод кода без нового запроса
+    const retry = await api(env, admin, 'POST', `/api/admin/products/${product.id}/access/confirm`, { code: '12345' });
+    assert.equal(retry.status, 200, retry.raw);
+    const job4 = await claimJob();
+    assert.equal(job4.type, 'bind_confirm');
+    const ok = await completeJob(job4.jobId, { ok: true, session: 'session-ok', baselineHashes: [] });
+    assert.equal(ok.ok, true);
+    assert.equal((await api(env, admin, 'GET', `/api/admin/products/${product.id}`)).body.product.accessState, 'ready');
+  });
+
+  test('смена номера у привязанного товара сбрасывает вход; у проданного — запрещена', async () => {
+    const product = await createAuto();
+    await bindReady(product.id);
+    assert.equal((await api(env, admin, 'GET', `/api/admin/products/${product.id}`)).body.product.accessState, 'ready');
+
+    // смена не связанных с входом полей сохраняет привязку
+    const title = await api(env, admin, 'PATCH', `/api/admin/products/${product.id}`, { title: 'Авто-аккаунт с новым названием' });
+    assert.equal(title.status, 200);
+    assert.equal(title.body.product.accessState, 'ready');
+
+    const phoneChange = await api(env, admin, 'PATCH', `/api/admin/products/${product.id}`, { loginPhone: '+79990000009' });
+    assert.equal(phoneChange.status, 200, phoneChange.raw);
+    assert.equal(phoneChange.body.product.accessState, 'empty');
+    assert.equal(phoneChange.body.product.hasSession, false);
+    assert.equal(phoneChange.body.product.accessJob, null);
+    assert.equal(phoneChange.body.product.loginPhone, '+79990000009');
+    assert.equal(env.built.ctx.db.get('SELECT 1 AS x FROM telegram_sessions WHERE product_id = ?', [product.id]), undefined);
+  });
+
+  test('нельзя менять способ выдачи или номер, пока покупатель входит', async () => {
+    const { product, orderId } = await makeConfirmedAutoOrder();
+    assert.equal(product.accessState, 'empty');
+    const reserved = await api(env, admin, 'PATCH', `/api/admin/products/${product.id}`, { loginPhone: '+79990000010' });
+    assert.equal(reserved.status, 409);
+    assert.equal(reserved.body.code, 'ACCESS_RESERVED');
+    const manual = await api(env, admin, 'PATCH', `/api/admin/products/${product.id}`, { deliveryMode: 'manual' });
+    assert.equal(manual.status, 409);
+    // заказ всё ещё ждёт входа
+    assert.equal((await adminOrder(orderId)).deliveryStage, 'awaiting_login');
+  });
+});
+
+describe('Автоматическая выдача покупателю', () => {
+  test('номер, код, облачный пароль, вход покупателя, продажа и отзыв', async () => {
+    const reviews: string[] = [];
+    (env.built.ctx.messenger as any).publishReviewToChannel = async (text: string) => {
+      reviews.push(text);
+      return { channelId: '-100123', messageId: 77 };
+    };
+    const product = await createAuto();
+    await bindReady(product.id, { cloudPassword: 'my-cloud-password', session: 'sess-1', baseline: ['own-1'] });
+
+    const intent = await api(env, buyer, 'POST', `/api/products/${product.id}/purchase-intent`, { paymentMethod: 'card' });
+    const orderId = intent.body.orderId as number;
+
+    // до подтверждения номер покупателю не раскрывается
+    const pending = await buyerOrder(orderId);
+    assert.equal(pending.loginPhone, null);
+    assert.equal(pending.lastCode, null);
+    assert.equal(pending.canReview, false);
+
+    const confirm = await api(env, admin, 'POST', `/api/admin/orders/${orderId}/confirm`);
+    assert.equal(confirm.status, 200, confirm.raw);
+    assert.equal(confirm.body.order.status, 'confirmed');
+    assert.equal(confirm.body.order.deliveryStage, 'awaiting_login');
+    assert.equal(confirm.body.order.canResendNumber, true);
+    assert.equal(confirm.body.order.canManualDeliver, true);
+
+    const prod = await api(env, admin, 'GET', `/api/admin/products/${product.id}`);
+    assert.equal(prod.body.product.stock, 0);
+    assert.equal(prod.body.product.salesCount, 1);
+    assert.equal(prod.body.product.isPublished, false);

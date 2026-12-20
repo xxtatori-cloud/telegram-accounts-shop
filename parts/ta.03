@@ -1,0 +1,6 @@
+# logging импортируется в конце, чтобы не мешать сортировке импортов выше
+import logging  # noqa: E402
+
+
+if __name__ == "__main__":
+    unittest.main()
