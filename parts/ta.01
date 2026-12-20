@@ -1,0 +1,178 @@
+                "INTERNAL_API_URL": "http://server:3000/",
+            }
+        )
+        self.assertEqual(cfg.internal_key, "i")
+        self.assertEqual(cfg.api_base, "http://server:3000")
+        with self.assertRaises(ConfigError):
+            build_config({"TG_API_ID": "abc", "TG_API_HASH": "h", "SESSION_KEY": "s"})
+
+    def test_dotenv_parser_and_loader(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "first.env"
+            second = Path(tmp) / "second.env"
+            first.write_text("# comment\nexport TG_API_ID=111\nTG_API_HASH='hash with spaces'\nQUOTED=\"value\"\n", encoding="utf-8")
+            second.write_text("TG_API_ID=222\nSESSION_KEY=from-second\n", encoding="utf-8")
+            self.assertEqual(parse_env_file(first)["TG_API_HASH"], "hash with spaces")
+            env: dict[str, str] = {"TG_API_ID": "999"}
+            load_dotenv_files([first, second], env)
+            self.assertEqual(env["TG_API_ID"], "999", "существующее окружение не перезаписывается")
+            self.assertEqual(env["TG_API_HASH"], "hash with spaces")
+            self.assertEqual(env["SESSION_KEY"], "from-second")
+
+
+class JobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_bind_request_job(self) -> None:
+        api = FakeApi()
+        api.get_responses["/internal/access/jobs/next"] = [
+            {"job": {"jobId": 7, "type": "bind_request", "productId": 3, "phone": "+79990000001", "payload": {}}},
+            {"job": None},
+        ]
+        created: list[FakeClient] = []
+
+        def factory(initial_session: str) -> FakeClient:
+            client = FakeClient(worker, initial_session)
+            created.append(client)
+            return client
+
+        worker = make_worker(api, factory)
+        await worker.process_jobs()
+
+        result_calls = [c for c in api.calls if c[0] == "POST" and c[1] == "/internal/access/jobs/7/result"]
+        self.assertEqual(len(result_calls), 1)
+        result = result_calls[0][2]
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["pendingSession"], "new-pending-session")
+        self.assertEqual(result["phoneCodeHash"], "phone-code-hash-1")
+        self.assertEqual(created[0].send_code_calls, ["+79990000001"])
+        self.assertTrue(created[0].disconnected)
+        self.assertEqual(worker.stats.jobs_done, 1)
+
+    async def test_bind_confirm_success_and_baseline(self) -> None:
+        api = FakeApi()
+        api.get_responses["/internal/access/jobs/next"] = [
+            {
+                "job": {
+                    "jobId": 8,
+                    "type": "bind_confirm",
+                    "productId": 3,
+                    "phone": "+79990000001",
+                    "payload": {
+                        "code": "12345",
+                        "cloudPassword": None,
+                        "pendingSession": "pending-from-step-1",
+                        "phoneCodeHash": "phone-code-hash-1",
+                    },
+                }
+            },
+            {"job": None},
+        ]
+        created: list[FakeClient] = []
+
+        def factory(initial_session: str) -> FakeClient:
+            client = FakeClient(worker, initial_session)
+            created.append(client)
+            return client
+
+        worker = make_worker(api, factory)
+        await worker.process_jobs()
+
+        result = [c for c in api.calls if c[1] == "/internal/access/jobs/8/result"][0][2]
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["session"], "full-session-string")
+        self.assertEqual(result["baselineHashes"], ["111", "222"])
+        self.assertEqual(
+            created[0].sign_in_calls[0],
+            {"phone": "+79990000001", "code": "12345", "password": None, "phone_code_hash": "phone-code-hash-1"},
+        )
+        self.assertTrue(created[0].disconnected)
+
+    async def test_bind_confirm_with_cloud_password(self) -> None:
+        api = FakeApi()
+        api.get_responses["/internal/access/jobs/next"] = [
+            {
+                "job": {
+                    "jobId": 9,
+                    "type": "bind_confirm",
+                    "productId": 3,
+                    "phone": "+79990000001",
+                    "payload": {
+                        "code": "12345",
+                        "cloudPassword": "cloud-pass",
+                        "pendingSession": "pending",
+                        "phoneCodeHash": "hash",
+                    },
+                }
+            },
+            {"job": None},
+        ]
+        created: list[FakeClient] = []
+
+        def factory(initial_session: str) -> FakeClient:
+            client = FakeClient(worker, initial_session, require_password=True)
+            created.append(client)
+            return client
+
+        worker = make_worker(api, factory)
+        await worker.process_jobs()
+        result = [c for c in api.calls if c[1] == "/internal/access/jobs/9/result"][0][2]
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(created[0].sign_in_calls), 2)
+        self.assertEqual(created[0].sign_in_calls[1]["password"], "cloud-pass")
+        self.assertIsNone(created[0].sign_in_calls[1]["phone_code_hash"])
+
+    async def test_bind_confirm_errors_are_clear(self) -> None:
+        cases = [
+            ({"code": "00000", "cloudPassword": None}, "Неверный код"),
+            ({"code": "12345", "cloudPassword": None, "requirePassword": True}, "облачный пароль"),
+            ({"code": "12345", "cloudPassword": "wrong", "requirePassword": True}, "Неверный облачный пароль"),
+        ]
+        for index, (case, expected) in enumerate(cases):
+            with self.subTest(expected=expected):
+                api = FakeApi()
+                api.get_responses["/internal/access/jobs/next"] = [
+                    {
+                        "job": {
+                            "jobId": 20 + index,
+                            "type": "bind_confirm",
+                            "productId": 3,
+                            "phone": "+79990000001",
+                            "payload": {
+                                "code": case["code"],
+                                "cloudPassword": case["cloudPassword"],
+                                "pendingSession": "pending",
+                                "phoneCodeHash": "hash",
+                            },
+                        }
+                    },
+                    {"job": None},
+                ]
+                worker = make_worker(
+                    api,
+                    lambda initial: FakeClient(worker, initial, require_password=bool(case.get("requirePassword"))),
+                )
+                await worker.process_jobs()
+                result = [c for c in api.calls if c[1] == f"/internal/access/jobs/{20 + index}/result"][0][2]
+                self.assertFalse(result["ok"])
+                self.assertIn(expected, result["error"])
+                self.assertNotIn(case["code"], result["error"]) if case["code"] != "12345" else None
+                self.assertEqual(worker.stats.jobs_failed, 1)
+
+    async def test_flood_wait_error(self) -> None:
+        api = FakeApi()
+        api.get_responses["/internal/access/jobs/next"] = [
+            {"job": {"jobId": 30, "type": "bind_request", "productId": 3, "phone": "+79990000001", "payload": {}}},
+            {"job": None},
+        ]
+
+        class FloodClient(FakeClient):
+            async def send_code_request(self, phone: str) -> Any:
+                raise errors.FloodWaitError(request=None, capture=42)
+
+        worker = make_worker(api, lambda initial: FloodClient(worker, initial))
+        await worker.process_jobs()
+        result = [c for c in api.calls if c[1] == "/internal/access/jobs/30/result"][0][2]
+        self.assertFalse(result["ok"])
+        self.assertIn("42 сек.", result["error"])
+        self.assertIn("подождать", result["error"])
+
+

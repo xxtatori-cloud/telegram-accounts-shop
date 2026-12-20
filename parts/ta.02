@@ -1,0 +1,185 @@
+class MonitorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_code_message_is_forwarded_and_non_service_messages_are_ignored(self) -> None:
+        api = FakeApi()
+        api.post_responses["/internal/access/orders/55/code"] = {"accepted": True, "delivered": True}
+        clients: list[FakeClient] = []
+
+        def factory(initial: str) -> FakeClient:
+            client = FakeClient(worker, initial)
+            clients.append(client)
+            return client
+
+        worker = make_worker(api, factory)
+        monitor = Monitor(
+            worker,
+            {"orderId": 55, "productId": 9, "session": "saved-session", "phone": "+79990000001", "baselineHashes": ["111", "222"]},
+        )
+        await monitor.start()
+        self.assertFalse(monitor.closed)
+        self.assertEqual(len(clients[0].handlers), 2)
+
+        await monitor._on_message(SimpleNamespace(sender_id=777000, raw_text="Login code: 12345. Do not share it."))
+        code_calls = [c for c in api.calls if c[1] == "/internal/access/orders/55/code"]
+        self.assertEqual(len(code_calls), 1)
+        self.assertEqual(code_calls[0][2], {"productId": 9, "code": "12345"})
+        self.assertEqual(worker.stats.codes_reported, 1)
+        # Текст письма и код не должны попадать в лог.
+        log_text = self._captured_logs()
+        self.assertNotIn("12345", log_text)
+        self.assertNotIn("Do not share", log_text)
+
+        # Сообщение от другого пользователя не обрабатывается.
+        await monitor._on_message(SimpleNamespace(sender_id=123456, raw_text="Login code: 99999"))
+        self.assertEqual(len([c for c in api.calls if c[1] == "/internal/access/orders/55/code"]), 1)
+
+        # Сообщение без кода не отправляется.
+        await monitor._on_message(SimpleNamespace(sender_id=777000, raw_text="Сервисное уведомление без кода"))
+        self.assertEqual(len([c for c in api.calls if c[1] == "/internal/access/orders/55/code"]), 1)
+        await monitor.close()
+        self.assertTrue(clients[0].disconnected)
+
+    async def test_login_detected_by_new_authorization_event_and_session_is_closed(self) -> None:
+        api = FakeApi()
+        api.post_responses["/internal/access/orders/56/logged-in"] = {"ok": True, "alreadyDelivered": False}
+        clients: list[FakeClient] = []
+
+        def factory(initial: str) -> FakeClient:
+            client = FakeClient(worker, initial, auth_hashes=[111])
+            clients.append(client)
+            return client
+
+        worker = make_worker(api, factory)
+        monitor = Monitor(
+            worker,
+            {"orderId": 56, "productId": 9, "session": "saved-session", "phone": "+79990000001", "baselineHashes": ["111"]},
+        )
+        await monitor.start()
+        await monitor._on_raw(types.UpdateNewAuthorization(hash=222))
+        login_calls = [c for c in api.calls if c[1] == "/internal/access/orders/56/logged-in"]
+        self.assertEqual(len(login_calls), 1)
+        self.assertEqual(login_calls[0][2], {"productId": 9})
+        self.assertTrue(clients[0].logged_out)
+        self.assertTrue(monitor.closed)
+        self.assertTrue(monitor.login_done)
+
+        # Повторное событие не отправляет запрос ещё раз.
+        await monitor.handle_login()
+        self.assertEqual(len([c for c in api.calls if c[1] == "/internal/access/orders/56/logged-in"]), 1)
+
+    async def test_login_detected_by_authorization_polling(self) -> None:
+        api = FakeApi()
+        api.post_responses["/internal/access/orders/57/logged-in"] = {"ok": True, "alreadyDelivered": False}
+        clients: list[FakeClient] = []
+
+        def factory(initial: str) -> FakeClient:
+            client = FakeClient(worker, initial, auth_hashes=[111, 222])
+            clients.append(client)
+            return client
+
+        worker = make_worker(api, factory)
+        monitor = Monitor(
+            worker,
+            {"orderId": 57, "productId": 9, "session": "saved-session", "phone": "+79990000001", "baselineHashes": ["111"]},
+        )
+        await monitor.start()
+        self.assertTrue(clients[0].logged_out)
+        self.assertEqual(len([c for c in api.calls if c[1] == "/internal/access/orders/57/logged-in"]), 1)
+
+    async def test_own_authorization_is_not_treated_as_login(self) -> None:
+        api = FakeApi()
+        clients: list[FakeClient] = []
+
+        def factory(initial: str) -> FakeClient:
+            client = FakeClient(worker, initial, auth_hashes=[111, 222])
+            clients.append(client)
+            return client
+
+        worker = make_worker(api, factory)
+        monitor = Monitor(
+            worker,
+            {
+                "orderId": 58,
+                "productId": 9,
+                "session": "saved-session",
+                "phone": "+79990000001",
+                "baselineHashes": ["111", "222"],
+            },
+        )
+        await monitor.start()
+        self.assertFalse(monitor.closed)
+        self.assertFalse([c for c in api.calls if c[1].endswith("/logged-in")])
+        await monitor.close()
+
+    def _captured_logs(self) -> str:
+        return "\n".join(self._log_messages)
+
+    async def asyncSetUp(self) -> None:
+        self._log_messages: list[str] = []
+
+        class Capture(logging.Handler):
+            def emit(inner_self, record: logging.LogRecord) -> None:
+                self._log_messages.append(record.getMessage())
+
+        self._handler = Capture()
+        worker_module.logger.addHandler(self._handler)
+
+    async def asyncTearDown(self) -> None:
+        worker_module.logger.removeHandler(self._handler)
+
+
+class SyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_monitor_start_failure_marks_order_as_delivery_failed(self) -> None:
+        api = FakeApi()
+        api.get_responses["/internal/access/monitors"] = [
+            {
+                "monitors": [
+                    {
+                        "orderId": 70,
+                        "productId": 11,
+                        "session": "broken-session",
+                        "phone": "+79990000001",
+                        "baselineHashes": ["111"],
+                        "cloudPassword": None,
+                    }
+                ]
+            }
+        ]
+        api.post_responses["/internal/access/orders/70/delivery-failed"] = {"ok": True, "alreadyFailed": False}
+
+        def factory(initial: str) -> FakeClient:
+            return FakeClient(worker, initial, connect_error=RuntimeError("session revoked"))
+
+        worker = make_worker(api, factory)
+        await worker.sync_monitors()
+        fail_calls = [c for c in api.calls if c[1] == "/internal/access/orders/70/delivery-failed"]
+        self.assertEqual(len(fail_calls), 1)
+        self.assertEqual(fail_calls[0][2]["productId"], 11)
+        self.assertEqual(worker.monitors, {})
+
+    async def test_monitor_removed_when_order_is_no_longer_waiting(self) -> None:
+        api = FakeApi()
+        first_spec = {
+            "orderId": 71,
+            "productId": 12,
+            "session": "saved",
+            "phone": "+79990000001",
+            "baselineHashes": ["111", "222"],
+            "cloudPassword": None,
+        }
+        api.get_responses["/internal/access/monitors"] = [{"monitors": [first_spec]}, {"monitors": []}]
+        clients: list[FakeClient] = []
+
+        def factory(initial: str) -> FakeClient:
+            client = FakeClient(worker, initial)
+            clients.append(client)
+            return client
+
+        worker = make_worker(api, factory)
+        await worker.sync_monitors()
+        self.assertIn(12, worker.monitors)
+        await worker.sync_monitors()
+        self.assertNotIn(12, worker.monitors)
+        self.assertTrue(clients[0].disconnected)
+        self.assertFalse(clients[0].logged_out, "при обычном снятии монитора сессия не разлогинивается")
+
+
