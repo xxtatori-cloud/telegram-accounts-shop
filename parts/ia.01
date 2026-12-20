@@ -1,0 +1,130 @@
+    const secret = await api(env, buyer, 'GET', `/api/products/${zero.id}`);
+    assert.equal(secret.status, 404);
+    const all = await api(env, admin, 'GET', '/api/admin/products?includeHidden=1&includeDeleted=1');
+    assert.equal(all.body.items.length, 2);
+    const hidden = await api(env, admin, 'GET', '/api/admin/products?filter=hidden');
+    assert.equal(hidden.body.items.length, 2);
+  });
+
+  test('поиск, фильтры и сортировка каталога', async () => {
+    await createProduct(manualProduct({ title: 'Аккаунт Россия Новорег', description: 'Первый', priceRub: 300, priceStars: 100, hasPremium: false, hasSpamBlock: false, country: 'Россия', accountType: 'new' }));
+    await createProduct(manualProduct({ title: 'Аккаунт США Старорег', description: 'Второй', priceRub: 100, priceStars: 50, hasPremium: true, hasSpamBlock: false, country: 'США', accountType: 'old', regYear: 2020 }));
+    const c = await createProduct(manualProduct({ title: 'Аккаунт Казахстан', description: 'Третий', priceRub: 200, priceStars: 80, hasPremium: false, hasSpamBlock: true, country: 'Казахстан', accountType: 'new' }));
+
+    const q = await api(env, buyer, 'GET', '/api/products?query=' + encodeURIComponent('казахстан'));
+    assert.equal(q.body.total, 1);
+    assert.equal(q.body.items[0].id, c.id);
+
+    const desc = await api(env, buyer, 'GET', '/api/products?query=' + encodeURIComponent('ВТОРОЙ'));
+    assert.equal(desc.body.total, 1);
+
+    const premium = await api(env, buyer, 'GET', '/api/products?premium=1&accountType=old');
+    assert.equal(premium.body.total, 1);
+    assert.equal(premium.body.items[0].country, 'США');
+
+    const spam = await api(env, buyer, 'GET', '/api/products?spamBlock=1');
+    assert.equal(spam.body.total, 1);
+
+    const cheap = await api(env, buyer, 'GET', '/api/products?sort=price_asc');
+    assert.deepEqual(cheap.body.items.map((p: any) => p.priceRub), [100, 200, 300]);
+    const expensive = await api(env, buyer, 'GET', '/api/products?sort=price_desc');
+    assert.deepEqual(expensive.body.items.map((p: any) => p.priceRub), [300, 200, 100]);
+  });
+
+  test('просмотр увеличивает счётчик один раз за 30 минут и не создаёт заказ', async () => {
+    const p = await createProduct(manualProduct());
+    const v1 = await api(env, buyer, 'GET', `/api/products/${p.id}`);
+    assert.equal(v1.status, 200);
+    assert.equal(v1.body.viewCounted, true);
+    assert.equal(v1.body.product.viewsCount, 1);
+    const v2 = await api(env, buyer, 'GET', `/api/products/${p.id}`);
+    assert.equal(v2.body.viewCounted, false);
+    assert.equal(v2.body.product.viewsCount, 1);
+    const v3 = await api(env, buyer2, 'GET', `/api/products/${p.id}`);
+    assert.equal(v3.body.product.viewsCount, 2);
+    // Админ смотрит — счётчик не растёт
+    const vAdmin = await api(env, admin, 'GET', `/api/products/${p.id}`);
+    assert.equal(vAdmin.body.product.viewsCount, 2);
+    const orders = await api(env, buyer, 'GET', '/api/orders/my');
+    assert.equal(orders.body.items.length, 0);
+    const adminOrders = await api(env, admin, 'GET', '/api/admin/orders');
+    assert.equal(adminOrders.body.items.length, 0);
+  });
+
+  test('редактирование меняет поля и сразу отражается в каталоге; удаление мягкое', async () => {
+    const p = await createProduct(manualProduct());
+    const patch = await api(env, admin, 'PATCH', `/api/admin/products/${p.id}`, {
+      title: 'Новое название аккаунта',
+      description: 'Новое описание',
+      priceRub: 250,
+      priceStars: 120,
+      hasPremium: true,
+      hasSpamBlock: true,
+      accountType: 'old',
+      country: 'Казахстан',
+      regYear: 2021,
+      stock: 9,
+      imagePath: 'products/new.jpg',
+    });
+    assert.equal(patch.status, 200, patch.raw);
+    assert.equal(patch.body.product.title, 'Новое название аккаунта');
+    assert.equal(patch.body.product.isPublic, true);
+    const pub = await api(env, buyer, 'GET', `/api/products/${p.id}`);
+    assert.equal(pub.body.product.priceRub, 250);
+    assert.equal(pub.body.product.hasPremium, true);
+    assert.equal(pub.body.product.imageUrl, '/uploads/products/new.jpg');
+
+    const del = await api(env, admin, 'DELETE', `/api/admin/products/${p.id}`);
+    assert.equal(del.status, 200);
+    assert.equal(del.body.product.isDeleted, true);
+    const list = await api(env, buyer, 'GET', '/api/products');
+    assert.equal(list.body.total, 0);
+    const deleted = await api(env, admin, 'GET', '/api/admin/products?filter=deleted');
+    assert.equal(deleted.body.items.length, 1);
+    const restore = await api(env, admin, 'POST', `/api/admin/products/${p.id}/restore`);
+    assert.equal(restore.body.product.isDeleted, false);
+    assert.equal((await api(env, buyer, 'GET', '/api/products')).body.total, 1);
+  });
+
+  test('тумблер наличия, публикация и скрытие', async () => {
+    const p = await createProduct(manualProduct());
+    const off = await api(env, admin, 'POST', `/api/admin/products/${p.id}/toggle-availability`);
+    assert.equal(off.body.product.isAvailable, false);
+    assert.equal(off.body.product.isPublic, false);
+    const on = await api(env, admin, 'POST', `/api/admin/products/${p.id}/toggle-availability`);
+    assert.equal(on.body.product.isPublic, true);
+    const unpub = await api(env, admin, 'POST', `/api/admin/products/${p.id}/unpublish`);
+    assert.equal(unpub.body.product.isPublic, false);
+    const pub = await api(env, admin, 'POST', `/api/admin/products/${p.id}/publish`);
+    assert.equal(pub.body.product.isPublic, true);
+
+    const zero = await createProduct(manualProduct({ stock: 0, title: 'Без остатка' }));
+    const failPub = await api(env, admin, 'POST', `/api/admin/products/${zero.id}/publish`);
+    assert.equal(failPub.status, 409);
+    assert.match(failPub.body.error, /без остатка/i);
+  });
+
+  test('загрузка фото: JPEG принимается, текст и слишком большой файл отклоняются', async () => {
+    const ok = await uploadFile(env, admin, '/api/admin/uploads', { buffer: JPEG_BYTES, filename: 'photo.jpg', contentType: 'image/jpeg' });
+    assert.equal(ok.status, 200, ok.raw);
+    assert.match(ok.body.path, /^products\/.+\.jpg$/);
+    assert.equal((await api(env, buyer, 'POST', '/api/admin/uploads', {})).status, 403);
+
+    const bad = await uploadFile(env, admin, '/api/admin/uploads', { buffer: Buffer.from('<svg></svg>'), filename: 'x.svg', contentType: 'image/svg+xml' });
+    assert.equal(bad.status, 415);
+    const fake = await uploadFile(env, admin, '/api/admin/uploads', { buffer: Buffer.from('not an image'), filename: 'x.jpg', contentType: 'image/jpeg' });
+    assert.equal(fake.status, 415);
+    const big = await uploadFile(env, admin, '/api/admin/uploads', { buffer: Buffer.concat([JPEG_BYTES, Buffer.alloc(5 * 1024 * 1024)]), filename: 'big.jpg', contentType: 'image/jpeg' });
+    assert.equal(big.status, 413);
+
+    const zip = await uploadFile(env, admin, '/api/admin/uploads/manual', { buffer: ZIP_BYTES, filename: 'tdata.zip', contentType: 'application/zip' });
+    assert.equal(zip.status, 200, zip.raw);
+    assert.equal(zip.body.kind, 'archive');
+    assert.match(zip.body.path, /^manual\/.+\.zip$/);
+    const badManual = await uploadFile(env, admin, '/api/admin/uploads/manual', { buffer: Buffer.from('hello'), filename: 'x.txt', contentType: 'text/plain' });
+    assert.equal(badManual.status, 415);
+  });
+
+  test('избранное добавляется и удаляется', async () => {
+    const p = await createProduct(manualProduct());
+    const add = await api(env, buyer, 'POST', `/api/favorites/${p.id}`);
