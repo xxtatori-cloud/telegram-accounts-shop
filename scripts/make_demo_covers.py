@@ -289,6 +289,7 @@ def render(fn):
             out[i] = int(r * inv)
             out[i + 1] = int(g * inv)
             out[i + 2] = int(b * inv)
+    return bytes(out)
 
 
 def write_png(path, rgb):
