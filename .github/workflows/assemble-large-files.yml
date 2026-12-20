@@ -19,12 +19,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for f in styles.css.00 styles.css.01 styles.css.02 pl2.00 pl2.01 pl2.02 pl2.03 pl2.04 pl2.05 pl2.06 pl2.07 pl2.08 demo-world.b64.00 demo-world.b64.01 demo-world.b64.02 ready.txt; do
+          for f in styles.css.00 styles.css.01 styles.css.02 pl2.00 pl2.01 pl2.02 pl2.03 pl2.04 pl2.05 pl2.06 pl2.07 pl2.08 dw.aa dw.ab dw.ac dw.ad dw.ae dw.af dw.ag ready.txt; do
             test -f "parts/$f"
           done
           cat parts/styles.css.00 parts/styles.css.01 parts/styles.css.02 > miniapp/src/styles.css
           cat parts/pl2.00 parts/pl2.01 parts/pl2.02 parts/pl2.03 parts/pl2.04 parts/pl2.05 parts/pl2.06 parts/pl2.07 parts/pl2.08 > package-lock.json
-          cat parts/demo-world.b64.00 parts/demo-world.b64.01 parts/demo-world.b64.02 | tr -d '\n' | base64 -d > server/seed-assets/demo-world.png
+          cat parts/dw.aa parts/dw.ab parts/dw.ac parts/dw.ad parts/dw.ae parts/dw.af parts/dw.ag | tr -d '\n' | base64 -d > server/seed-assets/demo-world.png
           rm -rf parts
           rm -f .github/workflows/assemble.yml
           rm -f .github/workflows/assemble-large-files.yml
