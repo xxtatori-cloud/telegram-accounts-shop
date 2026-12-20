@@ -22,6 +22,7 @@ jobs:
           for f in ta.00 ta.01 ta.02 ta.03 sa.00 sa.01 sa.02 sa.03 sa.04 ia.00 ia.01 ia.02 ia.03 ia.04 ia.05 done.txt; do
             test -f "parts/$f"
           done
+          mkdir -p access/tests server/test
           cat parts/ta.00 parts/ta.01 parts/ta.02 parts/ta.03 > access/tests/test_access.py
           cat parts/sa.00 parts/sa.01 parts/sa.02 parts/sa.03 parts/sa.04 > server/test/access.test.ts
           cat parts/ia.00 parts/ia.01 parts/ia.02 parts/ia.03 parts/ia.04 parts/ia.05 > server/test/api.test.ts
