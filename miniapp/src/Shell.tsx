@@ -63,36 +63,63 @@ interface ConfirmState {
   options: ConfirmOptions;
 }
 
-function BottomNav({ tab, onChange, pendingCount }: { tab: Tab; onChange: (tab: Tab) => void; pendingCount: number }) {
+function BottomNav({
+  tab,
+  onChange,
+  pendingCount,
+  isAdmin,
+  onAdd,
+}: {
+  tab: Tab;
+  onChange: (tab: Tab) => void;
+  pendingCount: number;
+  isAdmin: boolean;
+  onAdd: () => void;
+}) {
   const items: Array<{ id: Tab; label: string; icon: IconName }> = [
     { id: 'home', label: 'Каталог', icon: 'home' },
     { id: 'search', label: 'Поиск', icon: 'search' },
     { id: 'purchases', label: 'Покупки', icon: 'bag' },
     { id: 'profile', label: 'Профиль', icon: 'user' },
   ];
+  const renderItem = (item: { id: Tab; label: string; icon: IconName }) => {
+    const active = tab === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        className={`bottom-nav__item ${active ? 'is-active' : ''}`}
+        aria-current={active ? 'page' : undefined}
+        onClick={() => {
+          if (!active) haptic('select');
+          onChange(item.id);
+        }}
+      >
+        <span className="bottom-nav__icon">
+          <Icon name={item.icon} size={22} strokeWidth={active ? 2 : 1.75} />
+          {item.id === 'purchases' && pendingCount > 0 ? <span className="bottom-nav__badge">{pendingCount > 9 ? '9+' : pendingCount}</span> : null}
+        </span>
+        <span>{item.label}</span>
+      </button>
+    );
+  };
   return (
-    <nav className="bottom-nav" aria-label="Основная навигация">
-      {items.map((item) => {
-        const active = tab === item.id;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            className={`bottom-nav__item ${active ? 'is-active' : ''}`}
-            aria-current={active ? 'page' : undefined}
-            onClick={() => {
-              if (!active) haptic('select');
-              onChange(item.id);
-            }}
-          >
-            <span className="bottom-nav__icon">
-              <Icon name={item.icon} size={22} strokeWidth={active ? 2 : 1.75} />
-              {item.id === 'purchases' && pendingCount > 0 ? <span className="bottom-nav__badge">{pendingCount > 9 ? '9+' : pendingCount}</span> : null}
-            </span>
-            <span>{item.label}</span>
-          </button>
-        );
-      })}
+    <nav className={`bottom-nav ${isAdmin ? 'bottom-nav--admin' : ''}`} aria-label="Основная навигация">
+      {items.slice(0, 2).map(renderItem)}
+      {isAdmin ? (
+        <button
+          type="button"
+          className="bottom-nav__fab"
+          aria-label="Выставить аккаунт"
+          onClick={() => {
+            haptic('medium');
+            onAdd();
+          }}
+        >
+          <Icon name="plus" size={26} strokeWidth={2} />
+        </button>
+      ) : null}
+      {items.slice(2).map(renderItem)}
     </nav>
   );
 }
@@ -408,7 +435,9 @@ export function Shell({
             <div hidden={!!current}>{renderTab()}</div>
             {current ? <div className="stack-view">{renderRoute(current)}</div> : null}
           </main>
-          {!current ? <BottomNav tab={tab} onChange={setTab} pendingCount={me.stats.pendingOrders} /> : null}
+          {!current ? (
+            <BottomNav tab={tab} onChange={setTab} pendingCount={me.stats.pendingOrders} isAdmin={isAdmin} onAdd={() => push({ name: 'product-form' })} />
+          ) : null}
         </div>
 
         <div className="toast-stack" aria-live="polite" aria-atomic="false">

@@ -4454,6 +4454,32 @@ button.profile-stat:hover {
   transform: translateX(-50%);
 }
 
+.bottom-nav--admin {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.bottom-nav__fab {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  justify-self: center;
+  width: 54px;
+  height: 54px;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #10130a;
+  box-shadow: 0 8px 20px rgba(168, 224, 99, 0.35);
+  cursor: pointer;
+  transition:
+    transform 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.bottom-nav__fab:active {
+  transform: scale(0.94);
+}
+
 .bottom-nav__item {
   display: flex;
   flex-direction: column;
