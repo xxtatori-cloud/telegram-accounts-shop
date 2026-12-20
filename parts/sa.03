@@ -1,0 +1,122 @@
+    assert.equal(rebind.body.code, 'ACCESS_SOLD');
+
+    // Отзыв после входа
+    const review = await api(env, buyer, 'POST', '/api/reviews', { orderId, isAnonymous: false, text: 'Аккаунт пришёл сразу, код бот прислал быстро. Спасибо!' });
+    assert.equal(review.status, 200, review.raw);
+    assert.equal(review.body.published, true);
+    assert.equal(reviews.length, 1);
+    const stats = await api(env, admin, 'GET', '/api/admin/stats');
+    assert.equal(stats.body.salesCount, 1);
+    assert.equal(stats.body.reviews.total, 1);
+    assert.equal(stats.body.reviews.published, 1);
+  });
+
+  test('код без активного заказа игнорируется; чужой productId отклоняется', async () => {
+    const { product, orderId } = await makeConfirmedAutoOrder();
+    const wrongProduct = await internal('POST', `/internal/access/orders/${orderId}/code`, { productId: product.id + 1, code: '12345' });
+    assert.equal(wrongProduct.body.accepted, false);
+    assert.equal(wrongProduct.body.reason, 'order_not_waiting');
+    const wrongProductLogin = await internal('POST', `/internal/access/orders/${orderId}/logged-in`, { productId: product.id + 1 });
+    assert.equal(wrongProductLogin.status, 404);
+    const badCode = await internal('POST', `/internal/access/orders/${orderId}/code`, { productId: product.id, code: 'abc' });
+    assert.equal(badCode.status, 422);
+    // заказ всё ещё ждёт входа
+    assert.equal((await adminOrder(orderId)).deliveryStage, 'awaiting_login');
+  });
+
+  test('таймаут 30 минут, повторная отправка номера и ручная выдача', async () => {
+    const { product, orderId } = await makeConfirmedAutoOrder();
+    // Пока идёт ожидание, монитор активен
+    assert.equal((await internal('GET', '/internal/access/monitors')).body.monitors.length, 1);
+
+    env.built.ctx.db.run('UPDATE orders SET delivery_deadline_at = ? WHERE id = ?', [new Date(Date.now() - 1000).toISOString(), orderId]);
+    const tick = await env.built.ctx.access.tick();
+    assert.equal(tick.timedOut, 1);
+    const failed = await adminOrder(orderId);
+    assert.equal(failed.deliveryStage, 'delivery_failed');
+    assert.equal(failed.canResendNumber, true);
+    assert.equal(failed.canManualDeliver, true);
+    assert.equal((await internal('GET', '/internal/access/monitors')).body.monitors.length, 0, 'монитор останавливается после таймаута');
+    const failedBuyer = await buyerOrder(orderId);
+    assert.equal(failedBuyer.deliveryStage, 'delivery_failed');
+    assert.equal(failedBuyer.canRequestCode, false);
+    assert.equal(failedBuyer.canReview, false);
+    assert.equal(failedBuyer.loginPhone, PHONE);
+    const codeAfterTimeout = await internal('POST', `/internal/access/orders/${orderId}/code`, { productId: product.id, code: '12345' });
+    assert.equal(codeAfterTimeout.body.accepted, false);
+
+    // админ отправляет номер ещё раз — ожидание возобновляется
+    const resend = await api(env, admin, 'POST', `/api/admin/orders/${orderId}/resend-number`);
+    assert.equal(resend.status, 200, resend.raw);
+    assert.equal(resend.body.order.deliveryStage, 'awaiting_login');
+    assert.equal(resend.body.order.deliveryDeadlineAt !== null, true);
+    assert.equal((await internal('GET', '/internal/access/monitors')).body.monitors.length, 1);
+    const resumed = await buyerOrder(orderId);
+    assert.equal(resumed.canRequestCode, true);
+
+    // ручная выдача завершает заказ, товар становится проданным, сессия удаляется
+    const manual = await api(env, admin, 'POST', `/api/admin/orders/${orderId}/manual-deliver`);
+    assert.equal(manual.status, 200, manual.raw);
+    assert.equal(manual.body.order.deliveryStage, 'delivered');
+    assert.equal(manual.body.order.canManualDeliver, false);
+    assert.equal(manual.body.order.canResendNumber, false);
+    const sold = await api(env, admin, 'GET', `/api/admin/products/${product.id}`);
+    assert.equal(sold.body.product.accessState, 'sold');
+    assert.equal(sold.body.product.hasSession, false);
+    assert.equal((await internal('GET', '/internal/access/monitors')).body.monitors.length, 0);
+    const afterManual = await buyerOrder(orderId);
+    assert.equal(afterManual.canReview, true);
+    assert.equal(afterManual.lastCode, null);
+
+    const resendSold = await api(env, admin, 'POST', `/api/admin/orders/${orderId}/resend-number`);
+    assert.equal(resendSold.status, 409);
+    assert.equal(resendSold.body.code, 'ALREADY_DELIVERED');
+    const manualAgain = await api(env, admin, 'POST', `/api/admin/orders/${orderId}/manual-deliver`);
+    assert.equal(manualAgain.status, 409);
+  });
+
+  test('сбой монитора от программы доступа переводит заказ в «нужна помощь»', async () => {
+    const { product, orderId } = await makeConfirmedAutoOrder();
+    assert.equal((await internal('GET', '/internal/access/monitors')).body.monitors.length, 1);
+    const fail = await internal('POST', `/internal/access/orders/${orderId}/delivery-failed`, {
+      productId: product.id,
+      reason: 'monitor_start_failed:AuthKeyUnregisteredError',
+    });
+    assert.equal(fail.status, 200, fail.raw);
+    assert.equal(fail.body.ok, true);
+    assert.equal(fail.body.alreadyFailed, false);
+    const failed = await adminOrder(orderId);
+    assert.equal(failed.deliveryStage, 'delivery_failed');
+    assert.equal(failed.canResendNumber, true);
+    assert.equal(failed.canManualDeliver, true);
+    assert.equal((await internal('GET', '/internal/access/monitors')).body.monitors.length, 0);
+    const again = await internal('POST', `/internal/access/orders/${orderId}/delivery-failed`, { productId: product.id });
+    assert.equal(again.body.alreadyFailed, true);
+    // после сбоя админ может отправить номер ещё раз
+    const resend = await api(env, admin, 'POST', `/api/admin/orders/${orderId}/resend-number`);
+    assert.equal(resend.status, 200, resend.raw);
+    assert.equal(resend.body.order.deliveryStage, 'awaiting_login');
+    // после ручной выдачи событие сбоя уже не принимается
+    await api(env, admin, 'POST', `/api/admin/orders/${orderId}/manual-deliver`);
+    const late = await internal('POST', `/internal/access/orders/${orderId}/delivery-failed`, { productId: product.id });
+    assert.equal(late.status, 409);
+    assert.equal(late.body.code, 'ALREADY_DELIVERED');
+  });
+
+  test('ручной товар не запускает автоматику: resend-number и manual-deliver отклоняются', async () => {
+    const res = await api(env, admin, 'POST', '/api/admin/products', autoProduct({ title: 'Ручной товар', deliveryMode: 'manual', loginPhone: null }));
+    const p = res.body.product;
+    const intent = await api(env, buyer, 'POST', `/api/products/${p.id}/purchase-intent`, { paymentMethod: 'card' });
+    const orderId = intent.body.orderId;
+    const confirm = await api(env, admin, 'POST', `/api/admin/orders/${orderId}/confirm`);
+    assert.equal(confirm.body.order.deliveryStage, null);
+    assert.equal(confirm.body.order.canManualDeliver, false);
+    assert.equal(confirm.body.order.canResendNumber, false);
+    const resend = await api(env, admin, 'POST', `/api/admin/orders/${orderId}/resend-number`);
+    assert.equal(resend.status, 409);
+    assert.equal(resend.body.code, 'NOT_AUTO_DELIVERY');
+    const start = await api(env, admin, 'POST', `/api/admin/products/${p.id}/access/start`);
+    assert.equal(start.status, 409);
+    assert.equal(start.body.code, 'NOT_AUTO_DELIVERY');
+    const buyerDto = await buyerOrder(orderId);
+    assert.equal(buyerDto.loginPhone, null);
